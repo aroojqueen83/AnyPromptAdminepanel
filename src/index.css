@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --color-obsidian: #09090b;
+  --color-surface: #111114;
+  --color-surface-elevated: #18181c;
+  --color-border-subtle: #25252b;
+  --color-accent-start: #ff9a24;
+  --color-accent-end: #ff4d00;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #09090b;
+    color: #f4f4f5;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: rgba(255, 115, 0, 0.3);
+    color: #fff;
+  }
+
+  /* Custom subtle dark scrollbar */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #09090b;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #27272e;
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3a3a44;
+  }
+}
+
+.orange-gradient {
+  background: linear-gradient(135deg, #ff9a24 0%, #ff4d00 100%);
+}
+
+.orange-gradient-hover:hover {
+  background: linear-gradient(135deg, #ffa83d 0%, #ff5e14 100%);
+}
+
+.orange-gradient-text {
+  background: linear-gradient(135deg, #ff9a24 0%, #ff4d00 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}

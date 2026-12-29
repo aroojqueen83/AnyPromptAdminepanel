@@ -1,0 +1,6 @@
+{
+  "name": "Prompt App Admin",
+  "description": "Admin panel for managing the Prompt App Android app via Firebase Firestore, including posts, categories, AdMob settings, notifications, and app configuration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
