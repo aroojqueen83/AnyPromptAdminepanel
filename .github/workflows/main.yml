@@ -1,0 +1,53 @@
+name: Deploy Website
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Build
+        run: |
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then npm ci; else npm install; fi
+            npm run build --if-present
+          fi
+
+      - name: Find output folder
+        id: out
+        run: |
+          if [ -d dist ]; then echo "dir=dist" >> "$GITHUB_OUTPUT"
+          elif [ -d build ]; then echo "dir=build" >> "$GITHUB_OUTPUT"
+          elif [ -d out ]; then echo "dir=out" >> "$GITHUB_OUTPUT"
+          else echo "dir=." >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ steps.out.outputs.dir }}
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
