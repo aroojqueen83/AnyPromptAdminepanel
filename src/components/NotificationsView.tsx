@@ -65,6 +65,7 @@ export function NotificationsView({
   driveUserEmail,
   driveFolderName,
   driveSigningIn,
+  driveAuthNotice,
   lastPushDelivery,
   retryingPush,
   onRetryPush,
@@ -84,6 +85,7 @@ export function NotificationsView({
   driveUserEmail: string;
   driveFolderName: string;
   driveSigningIn: boolean;
+  driveAuthNotice?: string;
   lastPushDelivery: NotificationDeliveryReport | null;
   retryingPush: boolean;
   onRetryPush: (item: NotificationItem) => Promise<void>;
@@ -346,6 +348,54 @@ export function NotificationsView({
           .
         </p>
       </div>
+
+      {/* Persistent Push Sign-in Readiness Banner */}
+      {driveConnected ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-100">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <div className="min-w-0">
+              <div className="font-semibold text-emerald-200">
+                Push ready{driveUserEmail ? ` (${driveUserEmail})` : ''}
+              </div>
+              <div className="text-[11px] text-emerald-300/80">
+                Google OAuth token active in this browser session · Topic{' '}
+                <span className="font-mono">{FCM_TOPIC}</span> · Channel{' '}
+                <span className="font-mono">{FCM_ANDROID_CHANNEL_ID}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-semibold text-amber-200">
+                Push ke liye Google sign-in karo — Continue with Google
+              </div>
+              <div className="text-[11px] text-amber-200/85">
+                {driveAuthNotice
+                  ? driveAuthNotice
+                  : driveUserEmail
+                    ? `Session token for ${driveUserEmail} is not active in this browser yet. Sign in once (or click Send to prompt automatically).`
+                    : 'Sign in with Google (Drive + Messaging permission) so closed phones receive real tray notifications.'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={driveSigningIn}
+            onClick={onDriveSignIn}
+            className="orange-gradient orange-gradient-hover inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium text-white shadow-sm shadow-[#ff4d00]/20 disabled:opacity-60"
+          >
+            <HardDrive className="h-3.5 w-3.5" />
+            <span>
+              {driveSigningIn ? 'Signing in...' : 'Continue with Google'}
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* Top Card: Send a notification */}
       <form

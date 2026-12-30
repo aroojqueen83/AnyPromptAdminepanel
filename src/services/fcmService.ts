@@ -196,16 +196,23 @@ async function postFcmMessage(
   };
 }
 
+export interface FreshTokenResult {
+  accessToken: string | null;
+  cancelReason?: 'cancelled' | 'popup-blocked' | 'error';
+  errorMessage?: string;
+}
+
 /**
  * Shared FCM HTTP v1 sender used by BOTH manual notifications and automatic
- * new-post notifications. Prompts Continue with Google if token is missing or
- * expired (401) / missing messaging scope, and retries at most once.
+ * new-post notifications. Automatically opens Continue with Google sign-in
+ * (with consent prompt for drive.file + firebase.messaging) if token is missing,
+ * expired (401), or lacks messaging scope (403), then retries once automatically.
  */
 export async function sendFcmTopicNotification(options: {
   notification: NotificationItem;
   postType?: string;
   getAccessToken: () => string | null;
-  requestFreshToken: (forceConsent?: boolean) => Promise<string | null>;
+  requestFreshToken: (forceConsent?: boolean) => Promise<FreshTokenResult>;
   onTokenExpired?: () => void;
 }): Promise<FcmSendResult> {
   const {
@@ -220,14 +227,16 @@ export async function sendFcmTopicNotification(options: {
 
   let token = getAccessToken();
   if (!token) {
-    token = await requestFreshToken(false);
-    if (!token) {
+    const authResult = await requestFreshToken(true);
+    if (!authResult.accessToken) {
       return {
         ok: false,
         error:
-          'Google sign-in with messaging permission is required to push to closed phones.',
+          authResult.errorMessage ||
+          'Google sign-in was cancelled — push did NOT go. Notification is saved in app tab; click Retry Push to try again.',
       };
     }
+    token = authResult.accessToken;
   }
 
   try {
@@ -244,26 +253,30 @@ export async function sendFcmTopicNotification(options: {
       clearCachedDriveAccessToken();
       onTokenExpired?.();
 
-      const refreshedToken = await requestFreshToken(
-        firstAttempt.isInsufficientScope
-      );
-      if (!refreshedToken) {
+      const refreshed = await requestFreshToken(true);
+      if (!refreshed.accessToken) {
         return {
           ok: false,
           httpStatus: firstAttempt.status,
           error:
+            refreshed.errorMessage ||
             firstAttempt.errorFormatted ||
-            'Google authorization expired or cancelled before FCM retry.',
+            'Google sign-in was cancelled — push did NOT go. Notification is saved in app tab; click Retry Push to try again.',
         };
       }
 
-      const retryAttempt = await postFcmMessage(refreshedToken, payload);
+      const retryAttempt = await postFcmMessage(refreshed.accessToken, payload);
       if (retryAttempt.ok) {
         return {
           ok: true,
           messageId: retryAttempt.messageId,
           httpStatus: retryAttempt.status,
         };
+      }
+
+      if (retryAttempt.isUnauthenticated || retryAttempt.isInsufficientScope) {
+        clearCachedDriveAccessToken();
+        onTokenExpired?.();
       }
 
       return {
