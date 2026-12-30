@@ -1859,7 +1859,29 @@ export function PostsView({
                   </>
                 ) : (
                   <>
-                    {/* Image Post exact fields (no title or editable tool link) */}
+                    {/* Image Post fields (title optional so legacy image posts remain editable without error; tool link kept non-editable) */}
+                    <div>
+                      <FieldLabel
+                        htmlFor="image-title"
+                        hint="optional"
+                      >
+                        Title
+                      </FieldLabel>
+                      <input
+                        id="image-title"
+                        type="text"
+                        value={formState.title}
+                        onChange={(e) =>
+                          setFormState((p) => ({
+                            ...p,
+                            title: e.target.value,
+                          }))
+                        }
+                        placeholder="e.g. Cyberpunk Neon Portrait"
+                        className={inputClassName}
+                      />
+                    </div>
+
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <FieldLabel required>Categories</FieldLabel>

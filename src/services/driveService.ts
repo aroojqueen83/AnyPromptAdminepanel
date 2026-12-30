@@ -23,19 +23,10 @@ export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
 ];
 
-export const GOOGLE_MESSAGING_SCOPES = [
-  'https://www.googleapis.com/auth/firebase.messaging',
-];
-
-export const GOOGLE_AUTH_SCOPES = [
-  ...GOOGLE_DRIVE_SCOPES,
-  ...GOOGLE_MESSAGING_SCOPES,
-];
-
 const DRIVE_AUTH_APP_NAME = 'anyprompt-drive-auth';
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
-const LAST_GOOGLE_EMAIL_KEY = 'anyprompt_last_google_email';
+const LAST_DRIVE_EMAIL_KEY = 'anyprompt_last_drive_email';
 
 const appletConfigModules = import.meta.glob<FirebaseOptions>(
   '/firebase-applet-config.json',
@@ -55,35 +46,34 @@ let driveAuthInstance: Auth | null = null;
 
 // In-memory only — NEVER stored in localStorage or sessionStorage
 let cachedAccessToken: string | null = null;
-let cachedMessagingScopeGranted = false;
 let isSigningIn = false;
 
-export function getLastKnownGoogleEmail(): string | undefined {
+export function getLastKnownDriveEmail(): string | undefined {
   if (typeof window === 'undefined') return undefined;
   try {
-    const val = window.localStorage.getItem(LAST_GOOGLE_EMAIL_KEY)?.trim();
+    const val = window.localStorage.getItem(LAST_DRIVE_EMAIL_KEY)?.trim();
     return val || undefined;
   } catch {
     return undefined;
   }
 }
 
-function saveLastKnownGoogleEmail(email?: string | null): void {
+function saveLastKnownDriveEmail(email?: string | null): void {
   if (typeof window === 'undefined') return;
   try {
     const trimmed = (email ?? '').trim();
     if (trimmed) {
-      window.localStorage.setItem(LAST_GOOGLE_EMAIL_KEY, trimmed);
+      window.localStorage.setItem(LAST_DRIVE_EMAIL_KEY, trimmed);
     }
   } catch {
     // Ignore storage quota errors
   }
 }
 
-function clearLastKnownGoogleEmail(): void {
+function clearLastKnownDriveEmail(): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.removeItem(LAST_GOOGLE_EMAIL_KEY);
+    window.localStorage.removeItem(LAST_DRIVE_EMAIL_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -103,7 +93,7 @@ function createDriveProvider(
   forceConsent = false
 ): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
-  for (const scope of GOOGLE_AUTH_SCOPES) {
+  for (const scope of GOOGLE_DRIVE_SCOPES) {
     provider.addScope(scope);
   }
   const params: Record<string, string> = {};
@@ -127,12 +117,11 @@ export function initDriveAuth(
   const auth = getDriveAuth();
   return onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
-      saveLastKnownGoogleEmail(user.email);
+      saveLastKnownDriveEmail(user.email);
       if (cachedAccessToken) {
         onAuthSuccess?.(user, cachedAccessToken);
       } else if (!isSigningIn) {
         cachedAccessToken = null;
-        cachedMessagingScopeGranted = false;
         if (onUserWithoutToken) {
           onUserWithoutToken(user);
         } else {
@@ -141,7 +130,6 @@ export function initDriveAuth(
       }
     } else {
       cachedAccessToken = null;
-      cachedMessagingScopeGranted = false;
       onAuthFailure?.();
     }
   });
@@ -158,7 +146,7 @@ export async function signInToGoogleDrive(
   const hint =
     loginHintEmail ||
     auth.currentUser?.email ||
-    getLastKnownGoogleEmail() ||
+    getLastKnownDriveEmail() ||
     undefined;
   const provider = createDriveProvider(hint, forceConsent);
   try {
@@ -166,11 +154,10 @@ export async function signInToGoogleDrive(
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('Could not get Google OAuth access token.');
+      throw new Error('Could not get Google Drive OAuth access token.');
     }
     cachedAccessToken = credential.accessToken;
-    cachedMessagingScopeGranted = true;
-    saveLastKnownGoogleEmail(result.user.email);
+    saveLastKnownDriveEmail(result.user.email);
     return { user: result.user, accessToken: cachedAccessToken };
   } finally {
     isSigningIn = false;
@@ -181,21 +168,15 @@ export function getCachedDriveAccessToken(): string | null {
   return cachedAccessToken;
 }
 
-export function hasMessagingScopeToken(): boolean {
-  return Boolean(cachedAccessToken && cachedMessagingScopeGranted);
-}
-
 export function clearCachedDriveAccessToken(): void {
   cachedAccessToken = null;
-  cachedMessagingScopeGranted = false;
 }
 
 export async function signOutFromGoogleDrive(): Promise<void> {
   const auth = getDriveAuth();
   await auth.signOut();
   cachedAccessToken = null;
-  cachedMessagingScopeGranted = false;
-  clearLastKnownGoogleEmail();
+  clearLastKnownDriveEmail();
 }
 
 export class DriveAuthError extends Error {

@@ -62,9 +62,7 @@ import {
   DriveAuthError,
   clearCachedDriveAccessToken,
   ensureDriveStorageFolders,
-  getCachedDriveAccessToken,
-  getLastKnownGoogleEmail,
-  hasMessagingScopeToken,
+  getLastKnownDriveEmail,
   initDriveAuth,
   signInToGoogleDrive,
   signOutFromGoogleDrive,
@@ -72,7 +70,13 @@ import {
   type DriveMediaFile,
 } from './services/driveService';
 import {
+  formatFirebaseAuthDiagnostic,
+  getCachedPushAccessToken,
+  getLastKnownPushEmail,
+  initPushAuth,
   sendFcmTopicNotification,
+  signInForFirebasePush,
+  signOutFromFirebasePush,
   type FreshTokenResult,
 } from './services/fcmService';
 import { Sidebar } from './components/Sidebar';
@@ -131,12 +135,19 @@ export default function App() {
     DEFAULT_DRIVE_STORAGE_SETTINGS
   );
 
-  // Google Drive auth state (ONLY used for image/video binary storage)
+  // Google Drive auth state (ONLY used for photo/thumbnail/video binary uploads)
   const [driveUser, setDriveUser] = useState<User | null>(null);
   const [driveToken, setDriveToken] = useState<string | null>(null);
   const [driveAuthChecking, setDriveAuthChecking] = useState(true);
   const [driveSigningIn, setDriveSigningIn] = useState(false);
   const [driveAuthNotice, setDriveAuthNotice] = useState<string | undefined>();
+
+  // Separate Firebase Push auth state (ONLY firebase.messaging scope — never Drive)
+  const [pushUser, setPushUser] = useState<User | null>(null);
+  const [pushToken, setPushToken] = useState<string | null>(null);
+  const [pushSigningIn, setPushSigningIn] = useState(false);
+  const [pushAuthNotice, setPushAuthNotice] = useState<string | undefined>();
+
   const [lastPushDelivery, setLastPushDelivery] =
     useState<NotificationDeliveryReport | null>(null);
   const [retryingPush, setRetryingPush] = useState(false);
@@ -249,6 +260,32 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = initPushAuth(
+        (user, token) => {
+          setPushUser(user);
+          setPushToken(token);
+          setPushAuthNotice(undefined);
+        },
+        () => {
+          setPushUser(null);
+          setPushToken(null);
+        },
+        (rememberedUser) => {
+          setPushUser(rememberedUser);
+          setPushToken(null);
+        }
+      );
+    } catch (err) {
+      setPushAuthNotice(formatFirebaseAuthDiagnostic(err).formatted);
+    }
+    return () => {
+      unsub?.();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!useFirestore || loading) return;
     const unsubscribeUpdate = subscribeToAppUpdateSettings((nextUpdate) => {
       setAppUpdate(nextUpdate);
@@ -296,8 +333,8 @@ export default function App() {
       autoNotify.autoNotifyEnabled &&
       autoNotify.autoNotifyCounter + 1 >= autoThreshold;
     let preAuthResult: FreshTokenResult | null = null;
-    if (willTriggerAuto && !hasMessagingScopeToken()) {
-      preAuthResult = await requestGoogleAuthToken(true);
+    if (willTriggerAuto && !getCachedPushAccessToken()) {
+      preAuthResult = await requestPushAuthToken(true);
     }
 
     const next = await savePostRecord(post, posts, useFirestore);
@@ -322,7 +359,7 @@ export default function App() {
               postType,
               autoResult.notifications,
               preAuthResult.errorMessage ||
-                'Google sign-in was cancelled — push did NOT go. Notification is saved in app tab; click Retry Push to try again.'
+                'Firebase Push sign-in was cancelled — push did NOT go. Notification is saved in Firestore; click Retry Push to try again.'
             );
           } else {
             await deliverNotificationFcmPush(
@@ -535,110 +572,57 @@ export default function App() {
     clearCachedDriveAccessToken();
     setDriveToken(null);
     setDriveAuthNotice(
-      'Your Google session expired or needs permission. Please click Continue with Google.'
+      'Your Google Drive session expired. Please click Continue with Google in Storage Settings to upload media.'
     );
-    pushToast('Google session expired — please reconnect', 'error');
+    pushToast('Google Drive session expired — please reconnect', 'error');
   }, [pushToast]);
 
-  const requestGoogleAuthToken = useCallback(
-    async (forceConsent = true): Promise<FreshTokenResult> => {
-      setDriveSigningIn(true);
-      setDriveAuthNotice(undefined);
-      try {
-        const hint = driveUser?.email ?? getLastKnownGoogleEmail();
-        const { user, accessToken } = await signInToGoogleDrive(
-          hint,
-          forceConsent
-        );
-        setDriveUser(user);
-        setDriveToken(accessToken);
-
-        try {
-          const synced = await ensureDriveStorageFolders(
-            accessToken,
-            driveStorage
-          );
-          await handleSaveDriveStorage(synced);
-          pushToast(
-            `Connected Google (${synced.folderName} + Push ready)`,
-            'success'
-          );
-        } catch (folderErr) {
-          if (folderErr instanceof DriveAuthError) {
-            handleDriveAuthExpired();
-            return {
-              accessToken: null,
-              cancelReason: 'error',
-              errorMessage:
-                'Google session expired immediately — please sign in again.',
-            };
-          }
-          pushToast(
-            folderErr instanceof Error
-              ? `Google connected for Push (Drive folder note: ${folderErr.message})`
-              : 'Google connected for Push.',
-            'info'
-          );
-        }
-        return { accessToken };
-      } catch (err) {
-        const code =
-          typeof err === 'object' && err !== null && 'code' in err
-            ? String((err as { code?: unknown }).code ?? '')
-            : '';
-        if (
-          code === 'auth/popup-closed-by-user' ||
-          code === 'auth/cancelled-popup-request'
-        ) {
-          const cancelMsg =
-            'Google sign-in was cancelled/closed — push did NOT go. Notification is saved in app tab; click Retry Push to sign in and send.';
-          setDriveAuthNotice(cancelMsg);
-          return {
-            accessToken: null,
-            cancelReason: 'cancelled',
-            errorMessage: cancelMsg,
-          };
-        }
-        if (code === 'auth/popup-blocked') {
-          const blockedMsg =
-            'Browser blocked the Google sign-in popup — push did NOT go. Allow popups for this site and click Retry Push.';
-          setDriveAuthNotice(blockedMsg);
-          pushToast(blockedMsg, 'error');
-          return {
-            accessToken: null,
-            cancelReason: 'popup-blocked',
-            errorMessage: blockedMsg,
-          };
-        }
-        const rawMsg =
-          err instanceof Error
-            ? err.message
-            : 'Could not sign in with Google.';
-        const fullMsg = `${rawMsg} — push did NOT go. Notification is saved in app tab; click Retry Push to try again.`;
-        setDriveAuthNotice(rawMsg);
-        pushToast(rawMsg, 'error');
-        return {
-          accessToken: null,
-          cancelReason: 'error',
-          errorMessage: fullMsg,
-        };
-      } finally {
-        setDriveSigningIn(false);
-      }
-    },
-    [
-      driveUser?.email,
-      driveStorage,
-      handleSaveDriveStorage,
-      handleDriveAuthExpired,
-      pushToast,
-    ]
-  );
-
   const handleDriveSignIn = useCallback(async (): Promise<string | null> => {
-    const res = await requestGoogleAuthToken(true);
-    return res.accessToken;
-  }, [requestGoogleAuthToken]);
+    setDriveSigningIn(true);
+    setDriveAuthNotice(undefined);
+    try {
+      const hint = driveUser?.email ?? getLastKnownDriveEmail();
+      const { user, accessToken } = await signInToGoogleDrive(hint, false);
+      setDriveUser(user);
+      setDriveToken(accessToken);
+
+      try {
+        const synced = await ensureDriveStorageFolders(
+          accessToken,
+          driveStorage
+        );
+        await handleSaveDriveStorage(synced);
+        pushToast(`Connected Google Drive (${synced.folderName})`, 'success');
+      } catch (folderErr) {
+        if (folderErr instanceof DriveAuthError) {
+          handleDriveAuthExpired();
+          return null;
+        }
+        pushToast(
+          folderErr instanceof Error
+            ? `Google Drive connected, folder setup failed: ${folderErr.message}`
+            : 'Google Drive connected, but folder setup failed.',
+          'info'
+        );
+      }
+      return accessToken;
+    } catch (err) {
+      const diag = formatFirebaseAuthDiagnostic(err);
+      setDriveAuthNotice(diag.formatted);
+      if (diag.cancelReason !== 'cancelled') {
+        pushToast(diag.formatted, 'error');
+      }
+      return null;
+    } finally {
+      setDriveSigningIn(false);
+    }
+  }, [
+    driveUser?.email,
+    driveStorage,
+    handleSaveDriveStorage,
+    handleDriveAuthExpired,
+    pushToast,
+  ]);
 
   const handleDriveSignOut = useCallback(async () => {
     try {
@@ -646,12 +630,71 @@ export default function App() {
       setDriveUser(null);
       setDriveToken(null);
       setDriveAuthNotice(undefined);
-      pushToast('Disconnected from Google Drive & Push', 'info');
+      pushToast('Disconnected from Google Drive', 'info');
     } catch (err) {
       pushToast(
         err instanceof Error
           ? err.message
           : 'Failed to disconnect Google Drive',
+        'error'
+      );
+    }
+  }, [pushToast]);
+
+  // Completely independent Firebase Push sign-in (messaging scope only — NEVER touches Drive)
+  const requestPushAuthToken = useCallback(
+    async (forceConsent = true): Promise<FreshTokenResult> => {
+      setPushSigningIn(true);
+      setPushAuthNotice(undefined);
+      try {
+        const hint = pushUser?.email ?? getLastKnownPushEmail();
+        const { user, accessToken } = await signInForFirebasePush(
+          hint,
+          forceConsent
+        );
+        setPushUser(user);
+        setPushToken(accessToken);
+        pushToast(
+          `Push ready (Firebase)${user.email ? ` — ${user.email}` : ''}`,
+          'success'
+        );
+        return { accessToken };
+      } catch (err) {
+        const diag = formatFirebaseAuthDiagnostic(err);
+        setPushAuthNotice(diag.formatted);
+        if (diag.cancelReason !== 'cancelled') {
+          pushToast(diag.formatted, 'error');
+        }
+        return {
+          accessToken: null,
+          cancelReason: diag.cancelReason,
+          errorCode: diag.code,
+          errorMessage: diag.formatted,
+        };
+      } finally {
+        setPushSigningIn(false);
+      }
+    },
+    [pushUser?.email, pushToast]
+  );
+
+  const handlePushSignIn = useCallback(async (): Promise<string | null> => {
+    const res = await requestPushAuthToken(true);
+    return res.accessToken;
+  }, [requestPushAuthToken]);
+
+  const handlePushSignOut = useCallback(async () => {
+    try {
+      await signOutFromFirebasePush();
+      setPushUser(null);
+      setPushToken(null);
+      setPushAuthNotice(undefined);
+      pushToast('Signed out from Firebase Push', 'info');
+    } catch (err) {
+      pushToast(
+        err instanceof Error
+          ? err.message
+          : 'Failed to sign out from Firebase Push',
         'error'
       );
     }
@@ -778,7 +821,7 @@ export default function App() {
       setLastPushDelivery(report);
 
       const queueLabel = useFirestore
-        ? 'Saved to app tab ✓'
+        ? 'Saved to Firestore ✓'
         : 'Saved locally ✓';
       pushToast(`${queueLabel} / Push failed: ${pushMessage}`, 'error');
       return report;
@@ -795,14 +838,14 @@ export default function App() {
       const result = await sendFcmTopicNotification({
         notification: item,
         postType,
-        getAccessToken: () =>
-          hasMessagingScopeToken() ? getCachedDriveAccessToken() : null,
+        getAccessToken: () => getCachedPushAccessToken(),
         requestFreshToken: async (forceConsent = true) =>
-          requestGoogleAuthToken(forceConsent),
-        onTokenExpired: () => {
-          setDriveToken(null);
-          setDriveAuthNotice(
-            'Google push session expired or missing messaging permission — sign in with Continue with Google.'
+          requestPushAuthToken(forceConsent),
+        onTokenExpired: (reason) => {
+          setPushToken(null);
+          setPushAuthNotice(
+            reason ||
+              'Firebase Push token expired or lacked messaging permission — click Continue with Google (Firebase Push).'
           );
         },
       });
@@ -846,7 +889,7 @@ export default function App() {
       setLastPushDelivery(report);
 
       const queueLabel = useFirestore
-        ? 'Saved to app tab ✓'
+        ? 'Saved to Firestore ✓'
         : 'Saved locally ✓';
       if (result.ok) {
         pushToast(`${queueLabel} / Push sent to closed phones ✓`, 'success');
@@ -855,7 +898,7 @@ export default function App() {
       }
       return report;
     },
-    [requestGoogleAuthToken, useFirestore, pushToast]
+    [requestPushAuthToken, useFirestore, pushToast]
   );
 
   const handleRetryNotificationPush = useCallback(
@@ -869,15 +912,15 @@ export default function App() {
           item.postType ||
           (matched ? (matched.type === 'video' ? 'video' : 'image') : '');
 
-        if (!hasMessagingScopeToken()) {
-          const authResult = await requestGoogleAuthToken(true);
+        if (!getCachedPushAccessToken()) {
+          const authResult = await requestPushAuthToken(true);
           if (!authResult.accessToken) {
             await recordPushFailureOnly(
               item,
               resolvedType,
               notifications,
               authResult.errorMessage ||
-                'Google sign-in was cancelled — push did NOT go. Notification is saved in app tab; click Retry Push to try again.'
+                'Firebase Push sign-in was cancelled — push did NOT go. Notification is saved in Firestore; click Retry Push to try again.'
             );
             return;
           }
@@ -893,15 +936,15 @@ export default function App() {
       notifications,
       posts,
       recordPushFailureOnly,
-      requestGoogleAuthToken,
+      requestPushAuthToken,
     ]
   );
 
   const handleSendAutoNow = async () => {
     try {
       let preAuthResult: FreshTokenResult | null = null;
-      if (!hasMessagingScopeToken()) {
-        preAuthResult = await requestGoogleAuthToken(true);
+      if (!getCachedPushAccessToken()) {
+        preAuthResult = await requestPushAuthToken(true);
       }
       const res = await sendAutoNotificationNow(
         autoNotify,
@@ -918,7 +961,7 @@ export default function App() {
           res.createdNotification.postType || '',
           res.notifications,
           preAuthResult.errorMessage ||
-            'Google sign-in was cancelled — push did NOT go. Notification is saved in app tab; click Retry Push to try again.'
+            'Firebase Push sign-in was cancelled — push did NOT go. Notification is saved in Firestore; click Retry Push to try again.'
         );
         return;
       }
@@ -940,8 +983,8 @@ export default function App() {
 
   const handleSendNotification = async (item: NotificationItem) => {
     let preAuthResult: FreshTokenResult | null = null;
-    if (!hasMessagingScopeToken()) {
-      preAuthResult = await requestGoogleAuthToken(true);
+    if (!getCachedPushAccessToken()) {
+      preAuthResult = await requestPushAuthToken(true);
     }
 
     const next = await createNotificationRecord(
@@ -957,7 +1000,7 @@ export default function App() {
         item.postType || '',
         next,
         preAuthResult.errorMessage ||
-          'Google sign-in was cancelled — push did NOT go. Notification is saved in app tab; click Retry Push to try again.'
+          'Firebase Push sign-in was cancelled — push did NOT go. Notification is saved in Firestore; click Retry Push to try again.'
       );
       return;
     }
@@ -1068,16 +1111,16 @@ export default function App() {
                 <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="font-semibold text-white">
-                      Saved to app tab ✓ · Background push failed
+                      Saved to Firestore ✓ · Background push failed
                     </div>
-                    <div className="truncate text-amber-200/90">
+                    <div className="break-words text-amber-200/90">
                       {lastPushDelivery.pushMessage}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <button
                       type="button"
-                      disabled={retryingPush || driveSigningIn}
+                      disabled={retryingPush || pushSigningIn}
                       onClick={() =>
                         handleRetryNotificationPush(
                           lastPushDelivery.notification
@@ -1087,9 +1130,9 @@ export default function App() {
                     >
                       {retryingPush
                         ? 'Retrying...'
-                        : driveToken
+                        : pushToken
                           ? 'Retry Push'
-                          : 'Continue with Google & Retry'}
+                          : 'Continue with Google (Firebase Push) & Retry'}
                     </button>
                     <button
                       type="button"
@@ -1194,19 +1237,18 @@ export default function App() {
                 onSendAutoNow={handleSendAutoNow}
                 onSendNotification={handleSendNotification}
                 onDeleteNotification={handleDeleteNotification}
-                driveConnected={Boolean(driveUser && driveToken)}
-                driveUserEmail={
-                  driveUser?.email ?? getLastKnownGoogleEmail() ?? ''
+                pushConnected={Boolean(pushUser && pushToken)}
+                pushUserEmail={
+                  pushUser?.email ?? getLastKnownPushEmail() ?? ''
                 }
-                driveFolderName={driveStorage.folderName || 'AnyPrompt Media'}
-                driveSigningIn={driveSigningIn}
-                driveAuthNotice={driveAuthNotice}
+                pushSigningIn={pushSigningIn}
+                pushAuthNotice={pushAuthNotice}
                 lastPushDelivery={lastPushDelivery}
                 retryingPush={retryingPush}
                 onRetryPush={handleRetryNotificationPush}
                 onDismissPushStatus={() => setLastPushDelivery(null)}
-                onDriveSignIn={handleDriveSignIn}
-                onUploadMediaToDrive={handleUploadMediaToDrive}
+                onPushSignIn={handlePushSignIn}
+                onPushSignOut={handlePushSignOut}
               />
             ) : activeNav === 'settings' ? (
               <SettingsView

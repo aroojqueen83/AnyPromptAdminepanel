@@ -4,14 +4,13 @@ import {
   Trash2,
   Sparkles,
   Save,
-  Upload,
-  Link2,
   RotateCcw,
   Zap,
   AlertCircle,
-  HardDrive,
   CheckCircle2,
   RefreshCw,
+  BellRing,
+  LogOut,
 } from 'lucide-react';
 import type {
   AutoNotifySettings,
@@ -19,12 +18,11 @@ import type {
   PostItem,
 } from '../types';
 import type { NotificationDeliveryReport } from '../App';
-import type { DriveMediaFile } from '../services/driveService';
 import {
   FCM_ANDROID_CHANNEL_ID,
+  FCM_PROJECT_ID,
   FCM_TOPIC,
 } from '../services/fcmService';
-import { compressImageUnder100KB } from '../utils/imageCompression';
 import {
   DEFAULT_AUTO_NOTIFY_SETTINGS,
   formatAutoNotifyBodyWithBatch,
@@ -61,17 +59,16 @@ export function NotificationsView({
   onSendAutoNow,
   onSendNotification,
   onDeleteNotification,
-  driveConnected,
-  driveUserEmail,
-  driveFolderName,
-  driveSigningIn,
-  driveAuthNotice,
+  pushConnected,
+  pushUserEmail,
+  pushSigningIn,
+  pushAuthNotice,
   lastPushDelivery,
   retryingPush,
   onRetryPush,
   onDismissPushStatus,
-  onDriveSignIn,
-  onUploadMediaToDrive,
+  onPushSignIn,
+  onPushSignOut,
 }: {
   notifications: NotificationItem[];
   autoNotify: AutoNotifySettings;
@@ -81,38 +78,21 @@ export function NotificationsView({
   onSendAutoNow: () => Promise<void>;
   onSendNotification: (item: NotificationItem) => Promise<void>;
   onDeleteNotification: (item: NotificationItem) => Promise<void>;
-  driveConnected: boolean;
-  driveUserEmail: string;
-  driveFolderName: string;
-  driveSigningIn: boolean;
-  driveAuthNotice?: string;
+  pushConnected: boolean;
+  pushUserEmail: string;
+  pushSigningIn: boolean;
+  pushAuthNotice?: string;
   lastPushDelivery: NotificationDeliveryReport | null;
   retryingPush: boolean;
   onRetryPush: (item: NotificationItem) => Promise<void>;
   onDismissPushStatus: () => void;
-  onDriveSignIn: () => Promise<unknown>;
-  onUploadMediaToDrive: (
-    blob: Blob,
-    fileName: string,
-    kind: 'image' | 'video',
-    onProgress?: (percent: number) => void
-  ) => Promise<DriveMediaFile>;
+  onPushSignIn: () => Promise<unknown>;
+  onPushSignOut: () => Promise<void>;
 }) {
   // Send a notification form state
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
-  const [imageTab, setImageTab] = useState<'upload' | 'url'>('upload');
   const [imageUrl, setImageUrl] = useState('');
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [maxDimension, setMaxDimension] = useState(1280);
-  const [qualityPct, setQualityPct] = useState(82);
-  const [compressing, setCompressing] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [compressNote, setCompressNote] = useState<{
-    kind: 'ok' | 'warn';
-    text: string;
-  } | null>(null);
-
   const [linkedPostId, setLinkedPostId] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -139,61 +119,7 @@ export function NotificationsView({
   const handleLinkedPostChange = (nextId: string) => {
     setLinkedPostId(nextId);
     if (nextId.trim()) {
-      // Clear any uploaded/direct image when a prompt is linked so only its thumbnail is used
       setImageUrl('');
-      setSelectedFile(null);
-      setCompressNote(null);
-    }
-  };
-
-  const handleCompressAndUpload = async () => {
-    if (hasLinkedPost) return;
-    if (!driveConnected) {
-      setCompressNote({
-        kind: 'warn',
-        text: 'Connect Google Drive first to upload notification images and auto-fill the HTTPS link.',
-      });
-      return;
-    }
-    if (!selectedFile) {
-      setCompressNote({
-        kind: 'warn',
-        text: 'Choose an image file first before uploading.',
-      });
-      return;
-    }
-    setCompressing(true);
-    setUploadProgress(0);
-    setCompressNote(null);
-    try {
-      const compressed = await compressImageUnder100KB(selectedFile, {
-        maxDimension: Math.max(200, Number(maxDimension) || 1280),
-        initialQualityPct: Math.min(100, Math.max(15, Number(qualityPct) || 82)),
-      });
-
-      const uploaded = await onUploadMediaToDrive(
-        compressed.blob,
-        compressed.fileName,
-        'image',
-        (pct) => setUploadProgress(pct)
-      );
-
-      setImageUrl(uploaded.directUrl);
-      setCompressNote({
-        kind: 'ok',
-        text: `Uploaded to Google Drive (${driveFolderName}/Images, ${compressed.width}x${compressed.height}, ~${compressed.kb} KB). Link auto-filled!`,
-      });
-    } catch (err) {
-      setCompressNote({
-        kind: 'warn',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Could not upload selected image to Google Drive.',
-      });
-    } finally {
-      setCompressing(false);
-      setUploadProgress(0);
     }
   };
 
@@ -239,8 +165,6 @@ export function NotificationsView({
       setTitle('');
       setMessage('');
       setImageUrl('');
-      setSelectedFile(null);
-      setCompressNote(null);
       setLinkedPostId('');
     } catch (err) {
       setError(
@@ -339,9 +263,15 @@ export function NotificationsView({
           Notifications
         </h1>
         <p className="mt-1 text-sm text-zinc-400">
-          Send manual push notifications to{' '}
-          <span className="font-mono text-xs text-zinc-300">notifications</span>{' '}
-          and manage automatic post triggers in{' '}
+          Notifications are stored in{' '}
+          <span className="font-mono text-xs text-zinc-300">
+            Firebase Firestore (notifications)
+          </span>{' '}
+          and pushed directly via{' '}
+          <span className="font-mono text-xs text-zinc-300">
+            Firebase Cloud Messaging ({FCM_PROJECT_ID})
+          </span>{' '}
+          · auto settings in{' '}
           <span className="font-mono text-xs text-zinc-300">
             settings/notifications
           </span>
@@ -349,49 +279,64 @@ export function NotificationsView({
         </p>
       </div>
 
-      {/* Persistent Push Sign-in Readiness Banner */}
-      {driveConnected ? (
+      {/* Persistent Firebase Push Readiness Banner */}
+      {pushConnected ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-100">
           <div className="flex min-w-0 items-center gap-2.5">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
             <div className="min-w-0">
               <div className="font-semibold text-emerald-200">
-                Push ready{driveUserEmail ? ` (${driveUserEmail})` : ''}
+                Push ready (Firebase){pushUserEmail ? ` — ${pushUserEmail}` : ''}
               </div>
               <div className="text-[11px] text-emerald-300/80">
-                Google OAuth token active in this browser session · Topic{' '}
+                Saved in Firestore · FCM topic{' '}
                 <span className="font-mono">{FCM_TOPIC}</span> · Channel{' '}
                 <span className="font-mono">{FCM_ANDROID_CHANNEL_ID}</span>
               </div>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={onPushSignOut}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 transition-colors hover:bg-emerald-500/20"
+          >
+            <LogOut className="h-3 w-3" />
+            <span>Sign out</span>
+          </button>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
-          <div className="flex min-w-0 items-start gap-2.5">
+        <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3.5 text-xs text-amber-100">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-            <div className="min-w-0 space-y-0.5">
+            <div className="min-w-0 space-y-1">
               <div className="font-semibold text-amber-200">
-                Push ke liye Google sign-in karo — Continue with Google
+                Push ke liye Google sign-in karo (Firebase)
               </div>
-              <div className="text-[11px] text-amber-200/85">
-                {driveAuthNotice
-                  ? driveAuthNotice
-                  : driveUserEmail
-                    ? `Session token for ${driveUserEmail} is not active in this browser yet. Sign in once (or click Send to prompt automatically).`
-                    : 'Sign in with Google (Drive + Messaging permission) so closed phones receive real tray notifications.'}
+              <div className="text-[11px] leading-relaxed text-amber-200/85">
+                {pushUserEmail
+                  ? `Session for ${pushUserEmail} has no active Firebase Messaging token in this browser yet. Sign in with Firebase Push (requests firebase.messaging scope only) so closed phones receive notifications.`
+                  : 'Sign in with Firebase Push (requests firebase.messaging scope only) so closed phones receive tray notifications on topic ' +
+                    FCM_TOPIC +
+                    '.'}
               </div>
+              {pushAuthNotice && (
+                <div className="mt-1.5 rounded-lg border border-red-500/35 bg-red-950/50 px-3 py-2 font-mono text-[11px] leading-relaxed text-red-200 break-words">
+                  {pushAuthNotice}
+                </div>
+              )}
             </div>
           </div>
           <button
             type="button"
-            disabled={driveSigningIn}
-            onClick={onDriveSignIn}
+            disabled={pushSigningIn}
+            onClick={onPushSignIn}
             className="orange-gradient orange-gradient-hover inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium text-white shadow-sm shadow-[#ff4d00]/20 disabled:opacity-60"
           >
-            <HardDrive className="h-3.5 w-3.5" />
+            <BellRing className="h-3.5 w-3.5" />
             <span>
-              {driveSigningIn ? 'Signing in...' : 'Continue with Google'}
+              {pushSigningIn
+                ? 'Signing in...'
+                : 'Continue with Google (Firebase Push)'}
             </span>
           </button>
         </div>
@@ -408,27 +353,28 @@ export function NotificationsView({
               Send a notification
             </h2>
             <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
-              FCM topic: {FCM_TOPIC} · channel: {FCM_ANDROID_CHANNEL_ID}
+              Firestore: notifications · FCM topic: {FCM_TOPIC} · channel:{' '}
+              {FCM_ANDROID_CHANNEL_ID}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {driveConnected ? (
+            {pushConnected ? (
               <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                Push ready{driveUserEmail ? ` (${driveUserEmail})` : ''}
+                Push ready (Firebase)
               </span>
             ) : (
               <button
                 type="button"
-                disabled={driveSigningIn}
-                onClick={onDriveSignIn}
+                disabled={pushSigningIn}
+                onClick={onPushSignIn}
                 className="orange-gradient orange-gradient-hover inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-60"
               >
-                <HardDrive className="h-3 w-3" />
+                <BellRing className="h-3 w-3" />
                 <span>
-                  {driveSigningIn
-                    ? 'Connecting...'
-                    : 'Continue with Google (for Push)'}
+                  {pushSigningIn
+                    ? 'Signing in...'
+                    : 'Continue with Google (Firebase Push)'}
                 </span>
               </button>
             )}
@@ -461,14 +407,14 @@ export function NotificationsView({
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
                   <span className="text-emerald-300">
                     {lastPushDelivery.firestoreSaved
-                      ? 'Saved to app tab ✓'
+                      ? 'Saved to Firestore ✓'
                       : 'Saved locally ✓'}
                   </span>
                   <span
                     className={
                       lastPushDelivery.pushState === 'sent'
                         ? 'text-emerald-300'
-                        : 'text-amber-300'
+                        : 'text-amber-200 break-words'
                     }
                   >
                     {lastPushDelivery.pushState === 'sent'
@@ -487,7 +433,7 @@ export function NotificationsView({
                 {lastPushDelivery.pushState === 'failed' && (
                   <button
                     type="button"
-                    disabled={retryingPush || driveSigningIn}
+                    disabled={retryingPush || pushSigningIn}
                     onClick={() => onRetryPush(lastPushDelivery.notification)}
                     className="orange-gradient orange-gradient-hover inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium text-white disabled:opacity-60"
                   >
@@ -497,9 +443,9 @@ export function NotificationsView({
                     <span>
                       {retryingPush
                         ? 'Retrying...'
-                        : driveConnected
+                        : pushConnected
                           ? 'Retry Push'
-                          : 'Continue with Google & Retry'}
+                          : 'Continue with Google (Firebase Push) & Retry'}
                     </span>
                   </button>
                 )}
@@ -599,192 +545,38 @@ export function NotificationsView({
           </p>
         </div>
 
-        {/* Image URL (optional) — only active/shown when NO linked prompt is selected */}
+        {/* Image URL (optional) — Direct HTTPS URL only (no Drive dependency) */}
         {!hasLinkedPost && (
-          <div className="space-y-3 rounded-xl border border-[#22222a] bg-[#0d0d11] p-4">
-            <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-              <span className="text-xs font-medium text-zinc-300">
-                Image URL (optional)
-              </span>
-              <div className="inline-flex rounded-lg border border-[#25252d] bg-[#141418] p-0.5">
+          <div className="space-y-2.5 rounded-xl border border-[#22222a] bg-[#0d0d11] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="notif-image-url"
+                className="text-xs font-medium text-zinc-300"
+              >
+                Image HTTPS URL (optional)
+              </label>
+              {imageUrl && (
                 <button
                   type="button"
-                  onClick={() => setImageTab('upload')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    imageTab === 'upload'
-                      ? 'orange-gradient text-white'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
+                  onClick={() => setImageUrl('')}
+                  className="text-[11px] text-zinc-400 hover:text-red-300"
                 >
-                  <Upload className="h-3 w-3" />
-                  <span>Upload &amp; compress</span>
+                  Clear image
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setImageTab('url')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    imageTab === 'url'
-                      ? 'orange-gradient text-white'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <Link2 className="h-3 w-3" />
-                  <span>Direct HTTPS URL</span>
-                </button>
-              </div>
+              )}
             </div>
-
-            {imageTab === 'upload' ? (
-              <div className="space-y-3">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#2c2c35] bg-[#15151a] px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-[#1e1e26]">
-                    <Upload className="h-3.5 w-3.5 text-[#ff9a24]" />
-                    <span>Choose File</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0] ?? null;
-                        setSelectedFile(file);
-                        setCompressNote(null);
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                  <span className="truncate text-xs text-zinc-400">
-                    {selectedFile ? selectedFile.name : 'No file selected'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="rounded-lg border border-[#23232b] bg-[#121216] px-3 py-2">
-                    <div className="text-[10px] text-zinc-500">Format</div>
-                    <div className="mt-0.5 font-mono text-xs font-medium text-zinc-200">
-                      WebP (&lt;100 KB)
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-[#23232b] bg-[#121216] px-3 py-2">
-                    <label
-                      htmlFor="notif-max-size"
-                      className="block text-[10px] text-zinc-500"
-                    >
-                      Max size (px)
-                    </label>
-                    <input
-                      id="notif-max-size"
-                      type="number"
-                      min={240}
-                      max={2560}
-                      value={maxDimension}
-                      onChange={(e) =>
-                        setMaxDimension(Number(e.target.value) || 1280)
-                      }
-                      className="mt-0.5 w-full bg-transparent font-mono text-xs font-medium text-zinc-200 focus:outline-none"
-                    />
-                  </div>
-                  <div className="rounded-lg border border-[#23232b] bg-[#121216] px-3 py-2">
-                    <label
-                      htmlFor="notif-quality"
-                      className="block text-[10px] text-zinc-500"
-                    >
-                      Quality (%)
-                    </label>
-                    <input
-                      id="notif-quality"
-                      type="number"
-                      min={10}
-                      max={100}
-                      value={qualityPct}
-                      onChange={(e) =>
-                        setQualityPct(Number(e.target.value) || 82)
-                      }
-                      className="mt-0.5 w-full bg-transparent font-mono text-xs font-medium text-zinc-200 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  {driveConnected ? (
-                    <button
-                      type="button"
-                      onClick={handleCompressAndUpload}
-                      disabled={compressing || !selectedFile}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#ff7a18]/40 bg-[#ff7a18]/15 px-3.5 py-1.5 text-xs font-medium text-[#ffb14d] transition-colors hover:bg-[#ff7a18]/25 disabled:opacity-50"
-                    >
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>
-                        {compressing
-                          ? `Uploading ${uploadProgress}%`
-                          : 'Compress & Upload to Drive'}
-                      </span>
-                    </button>
-                  ) : (
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-                      <HardDrive className="h-3.5 w-3.5 shrink-0 text-[#ff9a24]" />
-                      <span>Connect Google Drive to upload banners.</span>
-                      <button
-                        type="button"
-                        disabled={driveSigningIn}
-                        onClick={onDriveSignIn}
-                        className="orange-gradient orange-gradient-hover rounded-md px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-60"
-                      >
-                        {driveSigningIn ? 'Connecting...' : 'Continue with Google'}
-                      </button>
-                    </div>
-                  )}
-
-                  {imageUrl && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setImageUrl('');
-                        setCompressNote(null);
-                      }}
-                      className="text-[11px] text-zinc-400 hover:text-red-300"
-                    >
-                      Clear image
-                    </button>
-                  )}
-                </div>
-
-                {compressing && (
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-                    <div
-                      className="orange-gradient h-full transition-all duration-150"
-                      style={{ width: `${uploadProgress}%` }}
-                    />
-                  </div>
-                )}
-
-                {compressNote && (
-                  <div
-                    className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
-                      compressNote.kind === 'ok'
-                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                        : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                    }`}
-                  >
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>{compressNote.text}</span>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <input
-                  id="notif-image-url"
-                  type="text"
-                  value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
-                  placeholder="https://lh3.googleusercontent.com/..."
-                  className={monoInputClassName}
-                />
-                <p className="text-[11px] text-zinc-500">
-                  Paste a direct HTTPS image URL, or upload to Google Drive
-                  ({driveFolderName}/Images) to auto-fill it.
-                </p>
-              </div>
-            )}
+            <input
+              id="notif-image-url"
+              type="url"
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
+              placeholder="https://example.com/banner.jpg"
+              className={monoInputClassName}
+            />
+            <p className="text-[11px] text-zinc-500">
+              Optional direct HTTPS image URL for the tray notification banner,
+              or select a Linked prompt above to attach its thumbnail automatically.
+            </p>
 
             {imageUrl && (
               <div className="flex items-center gap-3 rounded-lg border border-[#23232b] bg-[#141418] p-2.5">
@@ -799,9 +591,7 @@ export function NotificationsView({
                     Image attached
                   </div>
                   <div className="truncate font-mono text-[10px] text-zinc-500">
-                    {imageUrl.startsWith('data:')
-                      ? `data:image/webp (${Math.round((imageUrl.length * 0.75) / 1024)} KB)`
-                      : imageUrl}
+                    {imageUrl}
                   </div>
                 </div>
               </div>
@@ -825,7 +615,7 @@ export function NotificationsView({
       <section className="overflow-hidden rounded-xl border border-[#222229] bg-[#111114]">
         <div className="border-b border-[#1f1f25] px-5 py-4">
           <h2 className="text-sm font-semibold text-white">
-            Previously sent ({notifications.length})
+            Previously sent in Firestore ({notifications.length})
           </h2>
         </div>
 
@@ -885,7 +675,7 @@ export function NotificationsView({
                       </p>
                     )}
                     {item.fcmStatus === 'failed' && item.fcmError && (
-                      <p className="text-[11px] text-amber-300/90">
+                      <p className="break-words font-mono text-[11px] text-amber-300/95">
                         Push error: {item.fcmError}
                       </p>
                     )}
@@ -900,7 +690,7 @@ export function NotificationsView({
                   {item.fcmStatus === 'failed' && (
                     <button
                       type="button"
-                      disabled={retryingPush || driveSigningIn}
+                      disabled={retryingPush || pushSigningIn}
                       onClick={() => onRetryPush(item)}
                       className="inline-flex items-center gap-1 rounded-md border border-[#ff7a18]/40 bg-[#ff7a18]/15 px-2.5 py-1.5 text-[11px] font-medium text-[#ffb14d] transition-colors hover:bg-[#ff7a18]/25 disabled:opacity-50"
                     >
@@ -948,9 +738,9 @@ export function NotificationsView({
               </span>
             </div>
             <p className="mt-1 text-xs text-zinc-500">
-              Accumulates new Video/Image posts and sends a notification after
-              every N new posts with newly added post titles and a prompt
-              snippet.
+              Accumulates new Video/Image posts and saves + pushes a notification
+              after every N new posts via Firebase Firestore and FCM topic{' '}
+              <span className="font-mono text-zinc-400">{FCM_TOPIC}</span>.
             </p>
           </div>
 
@@ -1091,7 +881,7 @@ export function NotificationsView({
         title="Delete Notification"
         message={
           deleteTarget
-            ? `Remove "${deleteTarget.title}" from notification history?`
+            ? `Remove "${deleteTarget.title}" from Firestore notification history?`
             : ''
         }
         confirmLabel="Delete"

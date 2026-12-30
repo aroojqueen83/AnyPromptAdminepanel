@@ -363,12 +363,9 @@ export function StorageSettingsCard({
                   folder with{' '}
                   <span className="font-medium text-zinc-200">Images</span> and{' '}
                   <span className="font-medium text-zinc-200">Videos</span>{' '}
-                  subfolders and enable background push notifications (
-                  <span className="font-mono text-[11px]">drive.file</span> &amp;{' '}
-                  <span className="font-mono text-[11px]">
-                    firebase.messaging
-                  </span>{' '}
-                  scopes).
+                  subfolders for image/video uploads (
+                  <span className="font-mono text-[11px]">drive.file</span>{' '}
+                  scope).
                 </p>
               </div>
               <div className="shrink-0">
