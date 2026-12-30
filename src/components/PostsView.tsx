@@ -701,10 +701,8 @@ export function PostsView({
       ''
     ).trim();
 
-    if (!trimmedTitle) {
-      setFormError(
-        mediaMode === 'video' ? 'Title is required.' : 'Image Title is required.'
-      );
+    if (mediaMode === 'video' && !trimmedTitle) {
+      setFormError('Title is required.');
       return;
     }
 
@@ -795,14 +793,16 @@ export function PostsView({
           : {
               ...formState,
               type: 'image',
-              title: trimmedTitle,
+              title: formState.title.trim(),
               categoryName: selectedCat?.name ?? formState.categoryName.trim(),
               prompt: trimmedPrompt,
               thumbUrl: trimmedThumb,
               thumbnailUrl: trimmedThumb,
               imageUrl: trimmedThumb,
-              toolName: formState.toolName.trim(),
-              toolUrl: formState.toolUrl.trim(),
+              tool: formState.tool || 'Gemini',
+              aiToolType: formState.aiToolType || 'gemini',
+              toolName: formState.toolName.trim() || 'Try in Gemini',
+              toolUrl: formState.toolUrl.trim() || 'https://gemini.google.com',
               adminPanelSource: 'anyprompt_admin_panel_v2',
               createdAt: formState.createdAt || now,
               updatedAt: now,
@@ -1058,7 +1058,12 @@ export function PostsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1a1a20]">
-                {filteredPosts.map((post) => (
+                {filteredPosts.map((post) => {
+                  const displayTitle =
+                    post.title ||
+                    post.categoryName ||
+                    (post.type === 'image' ? 'Image Post' : 'Video Post');
+                  return (
                   <tr
                     key={post.id}
                     className="transition-colors hover:bg-[#16161b]"
@@ -1067,7 +1072,7 @@ export function PostsView({
                       <div className="flex items-center gap-3.5">
                         <MediaThumb
                           src={post.thumbUrl || post.thumbnailUrl || post.imageUrl}
-                          alt={post.title}
+                          alt={displayTitle}
                           type={post.type}
                           className={
                             mediaMode === 'video' ? 'h-11 w-[78px]' : 'h-14 w-11'
@@ -1076,7 +1081,9 @@ export function PostsView({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <span className="max-w-[240px] truncate text-[13px] font-medium text-zinc-100">
-                              {post.title}
+                              {post.type === 'image' && !post.title
+                                ? (post.prompt || displayTitle)
+                                : displayTitle}
                             </span>
                             {Boolean(post.referenceVideoUrl?.trim()) && (
                               <span
@@ -1095,7 +1102,9 @@ export function PostsView({
                               <ImageIcon className="h-3 w-3 shrink-0 text-zinc-400" />
                             )}
                             <span className="max-w-[230px] truncate">
-                              {post.description || post.prompt || post.step1Prompt}
+                              {post.type === 'image' && !post.title
+                                ? (post.categoryName || 'Image Post')
+                                : (post.description || post.prompt || post.step1Prompt)}
                             </span>
                           </div>
                         </div>
@@ -1185,7 +1194,8 @@ export function PostsView({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1198,7 +1208,12 @@ export function PostsView({
               : 'sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
           }`}
         >
-          {filteredPosts.map((post) => (
+          {filteredPosts.map((post) => {
+            const displayTitle =
+              post.title ||
+              post.categoryName ||
+              (post.type === 'image' ? 'Image Post' : 'Video Post');
+            return (
             <article
               key={post.id}
               className="flex flex-col overflow-hidden rounded-xl border border-[#222229] bg-[#111114] transition-colors hover:border-[#32323c]"
@@ -1210,7 +1225,7 @@ export function PostsView({
               >
                 <MediaThumb
                   src={post.thumbUrl || post.thumbnailUrl || post.imageUrl}
-                  alt={post.title}
+                  alt={displayTitle}
                   type={post.type}
                   className="h-full w-full rounded-none border-0"
                 />
@@ -1231,20 +1246,22 @@ export function PostsView({
                 <div className="text-xs text-zinc-500">
                   {post.categoryName || 'Uncategorized'}
                 </div>
-                <div className="mt-1 flex items-center gap-2">
-                  <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
-                    {post.title}
-                  </h3>
-                  {Boolean(post.referenceVideoUrl?.trim()) && (
-                    <span
-                      title="Has Reference Video"
-                      className="orange-gradient inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold leading-none tracking-wide text-white shadow-sm shadow-[#ff4d00]/25"
-                    >
-                      <Film className="h-2.5 w-2.5" />
-                      REF
-                    </span>
-                  )}
-                </div>
+                {mediaMode === 'video' || post.title ? (
+                  <div className="mt-1 flex items-center gap-2">
+                    <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
+                      {displayTitle}
+                    </h3>
+                    {Boolean(post.referenceVideoUrl?.trim()) && (
+                      <span
+                        title="Has Reference Video"
+                        className="orange-gradient inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold leading-none tracking-wide text-white shadow-sm shadow-[#ff4d00]/25"
+                      >
+                        <Film className="h-2.5 w-2.5" />
+                        REF
+                      </span>
+                    )}
+                  </div>
+                ) : null}
                 <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-zinc-400">
                   {post.description || post.prompt || post.step1Prompt}
                 </p>
@@ -1308,7 +1325,7 @@ export function PostsView({
                       type="button"
                       onClick={() => setDeleteTarget(post)}
                       className="rounded-md border border-[#2a2a33] p-1.5 text-zinc-400 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
-                      aria-label={`Delete ${post.title}`}
+                      aria-label={`Delete ${displayTitle}`}
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -1316,7 +1333,8 @@ export function PostsView({
                 </div>
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -1705,41 +1723,23 @@ export function PostsView({
                   </>
                 ) : (
                   <>
-                    {/* Image Post exact fields */}
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
-                        <FieldLabel htmlFor="image-title" required>
-                          Image Title
-                        </FieldLabel>
-                        <input
-                          id="image-title"
-                          type="text"
-                          value={formState.title}
-                          onChange={(e) =>
-                            setFormState((p) => ({ ...p, title: e.target.value }))
-                          }
-                          placeholder="e.g. Moody Rain Portrait"
-                          className={inputClassName}
-                        />
-                      </div>
-
-                      <div>
-                        <FieldLabel htmlFor="image-category" required>
-                          Category
-                        </FieldLabel>
-                        <select
-                          id="image-category"
-                          value={formState.categoryId}
-                          onChange={(e) => handleCategoryChange(e.target.value)}
-                          className={inputClassName}
-                        >
-                          {selectableCategories.map((cat) => (
-                            <option key={cat.id} value={cat.id}>
-                              {cat.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                    {/* Image Post exact fields (no title or editable tool link) */}
+                    <div>
+                      <FieldLabel htmlFor="image-category" required>
+                        Category
+                      </FieldLabel>
+                      <select
+                        id="image-category"
+                        value={formState.categoryId}
+                        onChange={(e) => handleCategoryChange(e.target.value)}
+                        className={inputClassName}
+                      >
+                        {selectableCategories.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.name}
+                          </option>
+                        ))}
+                      </select>
                     </div>
 
                     <div>
@@ -1756,70 +1756,6 @@ export function PostsView({
                         placeholder="Write the full image generation prompt..."
                         className={`${inputClassName} resize-y leading-relaxed`}
                       />
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
-                        <FieldLabel htmlFor="image-tool-name">
-                          Tool Name
-                        </FieldLabel>
-                        <input
-                          id="image-tool-name"
-                          type="text"
-                          value={formState.toolName}
-                          onChange={(e) =>
-                            setFormState((p) => ({
-                              ...p,
-                              toolName: e.target.value,
-                            }))
-                          }
-                          placeholder="Try in Gemini"
-                          className={inputClassName}
-                        />
-                      </div>
-                      <div>
-                        <FieldLabel htmlFor="image-tool-url">
-                          Tool Link
-                        </FieldLabel>
-                        <input
-                          id="image-tool-url"
-                          type="text"
-                          value={formState.toolUrl}
-                          onChange={(e) =>
-                            setFormState((p) => ({
-                              ...p,
-                              toolUrl: e.target.value,
-                            }))
-                          }
-                          placeholder="https://gemini.google.com"
-                          className={monoInputClassName}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-zinc-400">
-                        Quick select:
-                      </span>
-                      {VIDEO_QUICK_TOOLS.map((option) => {
-                        const isSelected =
-                          formState.toolName.trim().toLowerCase() ===
-                          option.label.toLowerCase();
-                        return (
-                          <button
-                            key={option.label}
-                            type="button"
-                            onClick={() => applyQuickTool(option)}
-                            className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                              isSelected
-                                ? 'border-[#ff7a18]/70 bg-[#ff7a18]/15 text-[#ffab52]'
-                                : 'border-[#272730] bg-[#16161b] text-zinc-300 hover:border-[#353541] hover:text-white'
-                            }`}
-                          >
-                            {option.label}
-                          </button>
-                        );
-                      })}
                     </div>
 
                     <div className="space-y-2.5">

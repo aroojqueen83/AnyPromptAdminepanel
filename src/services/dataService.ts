@@ -1356,9 +1356,11 @@ export async function triggerAutoNotificationOnNewPost(
 
   const threshold = Math.max(1, Number(latest.autoNotifyEveryPosts) || 1);
   const nextCounter = Math.max(0, Number(latest.autoNotifyCounter) || 0) + 1;
+  const displayTitle =
+    post.title.trim() || post.categoryName.trim() || 'New Prompt';
   const newEntry: AutoNotifyRecentPost = {
     id: post.id,
-    title: post.title,
+    title: displayTitle,
     promptSnippet: (post.prompt || post.description || '').trim().slice(0, 100),
     imageUrl:
       post.thumbnailUrl ||
@@ -1380,12 +1382,12 @@ export async function triggerAutoNotificationOnNewPost(
     const nowIso = new Date().toISOString();
     const autoNotif: NotificationItem = {
       id: `notif-auto-${Date.now()}`,
-      title: formatAutoNotifyText(titleTemplate, nextCounter, post.title),
+      title: formatAutoNotifyText(titleTemplate, nextCounter, displayTitle),
       body: formatAutoNotifyBodyWithBatch(
         bodyTemplate,
         nextCounter,
         updatedBatch,
-        post.title,
+        displayTitle,
         newEntry.promptSnippet
       ),
       imageUrl: newEntry.imageUrl ?? '',

@@ -392,7 +392,7 @@ export function NotificationsView({
               <option value="">None (general notification)</option>
               {posts.map((post) => (
                 <option key={post.id} value={post.id}>
-                  {post.title} ({post.type === 'video' ? 'video' : 'image'})
+                  {(post.title || post.prompt.slice(0, 42) || post.categoryName || 'Image Post')} ({post.type === 'video' ? 'video' : 'image'})
                 </option>
               ))}
             </select>
@@ -401,7 +401,7 @@ export function NotificationsView({
               <div className="flex shrink-0 items-center gap-2 rounded-lg border border-[#2a2a33] bg-[#0d0d11] p-1 pr-2.5">
                 <MediaThumb
                   src={linkedPostThumb}
-                  alt={linkedPost.title}
+                  alt={linkedPost.title || linkedPost.categoryName || 'Image Post'}
                   type={linkedPost.type}
                   className="h-9 w-12 shrink-0 rounded"
                 />

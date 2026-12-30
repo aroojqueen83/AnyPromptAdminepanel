@@ -223,14 +223,14 @@ export function DashboardView({
                         <div className="flex items-center gap-3">
                           <MediaThumb
                             src={post.thumbnailUrl || post.imageUrl}
-                            alt={post.title}
+                            alt={post.title || post.categoryName || 'Image Post'}
                             type={post.type}
                             className="h-10 w-14"
                           />
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="max-w-[200px] truncate text-[13px] font-medium text-zinc-100">
-                                {post.title}
+                                {post.title || post.prompt || post.categoryName || 'Image Post'}
                               </span>
                               {Boolean(post.referenceVideoUrl?.trim()) && (
                                 <span
