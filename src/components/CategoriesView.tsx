@@ -135,12 +135,20 @@ export function CategoriesView({
     }
   };
 
-  const countPostsForCategory = (catId: string) =>
-    posts.filter(
-      (p) =>
-        p.categoryId === catId ||
-        (Array.isArray(p.categoryIds) && p.categoryIds.includes(catId))
-    ).length;
+  const countPostsForCategory = (catId: string) => {
+    const baseId = catId.trim().replace(/_(video|photo)$/i, '');
+    return posts.filter((p) => {
+      const ids =
+        Array.isArray(p.categoryIds) && p.categoryIds.length > 0
+          ? p.categoryIds
+          : p.categoryId
+            ? [p.categoryId]
+            : [];
+      return ids.some(
+        (id) => String(id).trim().replace(/_(video|photo)$/i, '') === baseId
+      );
+    }).length;
+  };
 
   const renderCategorySection = (
     title: string,

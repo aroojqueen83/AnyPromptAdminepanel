@@ -166,6 +166,63 @@ export interface LoadedAdminData {
   seededDocsCount: number;
 }
 
+function toBaseCategoryId(id: string): string {
+  return String(id ?? '')
+    .trim()
+    .replace(/_(video|photo)$/i, '');
+}
+
+function normalizePostCategories(raw: {
+  categoryId?: string;
+  categoryName?: string;
+  categoryIds?: unknown;
+  categoryNames?: unknown;
+}): {
+  categoryId: string;
+  categoryName: string;
+  categoryIds: string[];
+  categoryNames: string[];
+} {
+  const rawIds = Array.isArray(raw.categoryIds)
+    ? raw.categoryIds.map((id) => toBaseCategoryId(String(id)))
+    : [];
+  const rawNames = Array.isArray(raw.categoryNames)
+    ? raw.categoryNames.map((n) => String(n ?? '').trim())
+    : [];
+
+  const paired: Array<{ id: string; name: string }> = [];
+  const seen = new Set<string>();
+
+  if (rawIds.length > 0) {
+    rawIds.forEach((id, idx) => {
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      const matchedName =
+        rawNames[idx] ||
+        (idx === 0 && raw.categoryName ? String(raw.categoryName).trim() : '');
+      paired.push({ id, name: matchedName });
+    });
+  } else if (raw.categoryId) {
+    const legacyId = toBaseCategoryId(String(raw.categoryId));
+    if (legacyId) {
+      paired.push({
+        id: legacyId,
+        name: raw.categoryName ? String(raw.categoryName).trim() : '',
+      });
+    }
+  }
+
+  const categoryIds = paired.map((p) => p.id);
+  const categoryNames = paired.map((p) => p.name);
+
+  return {
+    categoryId: categoryIds[0] || '',
+    categoryName: categoryNames[0] || '',
+    categoryIds,
+    categoryNames,
+  };
+}
+
 function normalizePost(raw: Partial<PostItem>, index = 0): PostItem {
   const now = new Date().toISOString();
   const normalizedType =
@@ -187,30 +244,7 @@ function normalizePost(raw: Partial<PostItem>, index = 0): PostItem {
   const resolvedStep1Tool = raw.step1Tool ?? 'gemini';
   const resolvedStep2Tool = raw.step2Tool ?? 'flow';
 
-  const rawCatIds = Array.isArray(raw.categoryIds)
-    ? raw.categoryIds.map((id) => String(id).trim()).filter(Boolean)
-    : [];
-  const normalizedCatIds = Array.from(
-    new Set(
-      rawCatIds.length > 0
-        ? rawCatIds
-        : raw.categoryId
-          ? [String(raw.categoryId).trim()]
-          : []
-    )
-  ).slice(0, 2);
-  const rawCatNames = Array.isArray(raw.categoryNames)
-    ? raw.categoryNames.map((n) => String(n).trim()).filter(Boolean)
-    : [];
-  const normalizedCatNames = Array.from(
-    new Set(
-      rawCatNames.length > 0
-        ? rawCatNames
-        : raw.categoryName
-          ? [String(raw.categoryName).trim()]
-          : []
-    )
-  ).slice(0, 2);
+  const normalizedCats = normalizePostCategories(raw);
 
   return {
     id: raw.id || `post-${Date.now()}-${index}`,
@@ -218,10 +252,10 @@ function normalizePost(raw: Partial<PostItem>, index = 0): PostItem {
     title: raw.title ?? '',
     description: raw.description ?? '',
     prompt: raw.prompt ?? '',
-    categoryId: raw.categoryId || normalizedCatIds[0] || '',
-    categoryName: raw.categoryName || normalizedCatNames[0] || '',
-    categoryIds: normalizedCatIds,
-    categoryNames: normalizedCatNames,
+    categoryId: normalizedCats.categoryId,
+    categoryName: normalizedCats.categoryName,
+    categoryIds: normalizedCats.categoryIds,
+    categoryNames: normalizedCats.categoryNames,
     tool: resolvedTool,
     aiToolType: derivedAiTool,
     toolName:
@@ -976,36 +1010,13 @@ export async function savePostRecord(
   const thumb = post.thumbUrl || post.thumbnailUrl || post.imageUrl || '';
   const refThumb =
     post.referenceVideoThumbnail || post.referenceThumbnailUrl || '';
-  const cleanCatIds = Array.from(
-    new Set(
-      (post.categoryIds && post.categoryIds.length > 0
-        ? post.categoryIds
-        : post.categoryId
-          ? [post.categoryId]
-          : []
-      )
-        .map((id) => id.trim())
-        .filter(Boolean)
-    )
-  ).slice(0, 2);
-  const cleanCatNames = Array.from(
-    new Set(
-      (post.categoryNames && post.categoryNames.length > 0
-        ? post.categoryNames
-        : post.categoryName
-          ? [post.categoryName]
-          : []
-      )
-        .map((name) => name.trim())
-        .filter(Boolean)
-    )
-  ).slice(0, 2);
+  const normalizedCats = normalizePostCategories(post);
   const enriched: PostItem = {
     ...post,
-    categoryId: cleanCatIds[0] || post.categoryId || '',
-    categoryName: cleanCatNames[0] || post.categoryName || '',
-    categoryIds: cleanCatIds,
-    categoryNames: cleanCatNames,
+    categoryId: normalizedCats.categoryId,
+    categoryName: normalizedCats.categoryName,
+    categoryIds: normalizedCats.categoryIds,
+    categoryNames: normalizedCats.categoryNames,
     thumbUrl: thumb,
     thumbnailUrl: post.thumbnailUrl || thumb,
     imageUrl: post.type === 'image' ? post.imageUrl || thumb : post.imageUrl,

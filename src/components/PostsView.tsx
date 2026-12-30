@@ -76,9 +76,10 @@ function createEmptyPost(
   categories: CategoryItem[],
   nextOrder: number
 ): PostItem {
-  const matchingCat =
-    categories.find((c) => c.type === mediaMode || c.type === 'both') ??
-    categories[0];
+  const matchingCat = categories.find((c) =>
+    categoryMatchesMode(c, mediaMode)
+  );
+  const baseCatId = matchingCat ? toBaseCategoryId(matchingCat.id) : '';
   const now = new Date().toISOString();
 
   return {
@@ -87,9 +88,9 @@ function createEmptyPost(
     title: '',
     description: '',
     prompt: '',
-    categoryId: matchingCat?.id ?? '',
+    categoryId: baseCatId,
     categoryName: matchingCat?.name ?? '',
-    categoryIds: matchingCat ? [matchingCat.id] : [],
+    categoryIds: baseCatId ? [baseCatId] : [],
     categoryNames: matchingCat ? [matchingCat.name] : [],
     tool: mediaMode === 'video' ? 'ChatGPT' : 'Gemini',
     aiToolType: mediaMode === 'video' ? 'chatgpt' : 'gemini',
@@ -158,6 +159,23 @@ function isPostOfMode(post: PostItem, mediaMode: 'video' | 'image'): boolean {
   return post.type === 'image' || post.type === 'photo';
 }
 
+function toBaseCategoryId(id: string): string {
+  return String(id ?? '')
+    .trim()
+    .replace(/_(video|photo)$/i, '');
+}
+
+function categoryMatchesMode(
+  category: CategoryItem,
+  mediaMode: 'video' | 'image'
+): boolean {
+  const catType = String(category.type ?? '');
+  if (mediaMode === 'video') {
+    return catType === 'video' || catType === 'both';
+  }
+  return catType === 'photo' || catType === 'image' || catType === 'both';
+}
+
 function getPostCategoryIds(post: PostItem): string[] {
   const list =
     post.categoryIds && post.categoryIds.length > 0
@@ -165,23 +183,39 @@ function getPostCategoryIds(post: PostItem): string[] {
       : post.categoryId
         ? [post.categoryId]
         : [];
-  return Array.from(new Set(list.map((id) => id.trim()).filter(Boolean))).slice(
-    0,
-    2
+  return Array.from(
+    new Set(list.map((id) => toBaseCategoryId(id)).filter(Boolean))
   );
 }
 
 function getPostCategoryNames(post: PostItem): string[] {
-  const list =
+  const ids =
+    post.categoryIds && post.categoryIds.length > 0
+      ? post.categoryIds.map((id) => toBaseCategoryId(id))
+      : post.categoryId
+        ? [toBaseCategoryId(post.categoryId)]
+        : [];
+  const rawNames =
     post.categoryNames && post.categoryNames.length > 0
       ? post.categoryNames
       : post.categoryName
         ? [post.categoryName]
         : [];
-  return Array.from(new Set(list.map((n) => n.trim()).filter(Boolean))).slice(
-    0,
-    2
-  );
+  if (ids.length === 0) {
+    return Array.from(new Set(rawNames.map((n) => n.trim()).filter(Boolean)));
+  }
+  const seen = new Set<string>();
+  const aligned: string[] = [];
+  ids.forEach((id, idx) => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const name = (
+      rawNames[idx] ??
+      (idx === 0 ? post.categoryName ?? '' : '')
+    ).trim();
+    if (name) aligned.push(name);
+  });
+  return aligned;
 }
 
 function ModeToggle({
@@ -300,14 +334,9 @@ export function PostsView({
     [posts, mediaMode]
   );
 
-  const modeCategories = useMemo(
-    () => categories.filter((c) => c.type === mediaMode || c.type === 'both'),
-    [categories, mediaMode]
-  );
-
   const selectableCategories = useMemo(
-    () => (modeCategories.length > 0 ? modeCategories : categories),
-    [modeCategories, categories]
+    () => categories.filter((c) => categoryMatchesMode(c, mediaMode)),
+    [categories, mediaMode]
   );
 
   const stats = useMemo(() => {
@@ -355,10 +384,14 @@ export function PostsView({
     const resolvedToolName = post.toolName || post.step1ToolName || '';
     const resolvedToolUrl = post.toolUrl || post.step1ToolUrl || '';
     const existingCatIds = getPostCategoryIds(post);
-    const existingCatNames = getPostCategoryNames(post);
+    const rawNames = getPostCategoryNames(post);
+    const existingCatNames = existingCatIds.map((id, idx) => {
+      const matched = categories.find((c) => toBaseCategoryId(c.id) === id);
+      return matched?.name || rawNames[idx] || '';
+    });
     setFormState({
       ...post,
-      categoryId: existingCatIds[0] || post.categoryId || '',
+      categoryId: existingCatIds[0] || '',
       categoryName: existingCatNames[0] || post.categoryName || '',
       categoryIds: existingCatIds,
       categoryNames: existingCatNames,
@@ -394,7 +427,7 @@ export function PostsView({
     const list = modePosts.filter((post) => {
       if (
         categoryFilter !== 'all' &&
-        !getPostCategoryIds(post).includes(categoryFilter)
+        !getPostCategoryIds(post).includes(toBaseCategoryId(categoryFilter))
       ) {
         return false;
       }
@@ -470,21 +503,19 @@ export function PostsView({
   );
 
   const handleToggleCategory = (categoryId: string) => {
+    const baseId = toBaseCategoryId(categoryId);
     setFormState((prev) => {
       const currentIds = getPostCategoryIds(prev);
-      const exists = currentIds.includes(categoryId);
-      let nextIds: string[];
-      if (exists) {
-        nextIds = currentIds.filter((id) => id !== categoryId);
-      } else if (currentIds.length < 2) {
-        nextIds = [...currentIds, categoryId];
-      } else {
-        // Max 2 categories: replace the 2nd slot so switching is effortless
-        nextIds = [currentIds[0], categoryId];
-      }
-      const nextNames = nextIds
-        .map((id) => categories.find((c) => c.id === id)?.name ?? '')
-        .filter(Boolean);
+      const exists = currentIds.includes(baseId);
+      const nextIds = exists
+        ? currentIds.filter((id) => id !== baseId)
+        : [...currentIds, baseId];
+      const nextNames = nextIds.map((id) => {
+        const matched = categories.find((c) => toBaseCategoryId(c.id) === id);
+        if (matched?.name) return matched.name;
+        const prevIdx = currentIds.indexOf(id);
+        return (prev.categoryNames?.[prevIdx] ?? '').trim();
+      });
       return {
         ...prev,
         categoryId: nextIds[0] ?? '',
@@ -770,7 +801,7 @@ export function PostsView({
     }
 
     if (selectedCategoryIds.length === 0) {
-      setFormError('Please select at least 1 category (up to 2).');
+      setFormError('Please select at least 1 category.');
       return;
     }
 
@@ -804,20 +835,19 @@ export function PostsView({
     setSaving(true);
     setFormError('');
     try {
-      const resolvedCats = selectedCategoryIds
-        .map((id) => categories.find((c) => c.id === id))
-        .filter((c): c is CategoryItem => Boolean(c));
-      const finalCategoryIds =
-        resolvedCats.length > 0
-          ? resolvedCats.map((c) => c.id)
-          : selectedCategoryIds;
-      const finalCategoryNames =
-        resolvedCats.length > 0
-          ? resolvedCats.map((c) => c.name)
-          : getPostCategoryNames(formState);
-      const primaryCategoryId = finalCategoryIds[0] || formState.categoryId;
-      const primaryCategoryName =
-        finalCategoryNames[0] || formState.categoryName.trim();
+      const finalCategoryIds = selectedCategoryIds
+        .map((id) => toBaseCategoryId(id))
+        .filter(Boolean);
+      const finalCategoryNames = finalCategoryIds.map((id, idx) => {
+        const matched = categories.find((c) => toBaseCategoryId(c.id) === id);
+        return (
+          matched?.name?.trim() ||
+          formState.categoryNames?.[idx]?.trim() ||
+          (idx === 0 ? formState.categoryName.trim() : '')
+        );
+      });
+      const primaryCategoryId = finalCategoryIds[0] || '';
+      const primaryCategoryName = finalCategoryNames[0] || '';
       const now = new Date().toISOString();
       const trimmedRefVideo = formState.referenceVideoUrl.trim();
       const trimmedRefThumb = (
@@ -1029,7 +1059,7 @@ export function PostsView({
           >
             <option value="all">All categories</option>
             {selectableCategories.map((cat) => (
-              <option key={cat.id} value={cat.id}>
+              <option key={cat.id} value={toBaseCategoryId(cat.id)}>
                 {cat.name}
               </option>
             ))}
@@ -1526,17 +1556,19 @@ export function PostsView({
                       <div className="flex items-center justify-between gap-2">
                         <FieldLabel required>Categories</FieldLabel>
                         <span className="rounded bg-[#1a1a22] px-2 py-0.5 font-mono text-[11px] text-[#ffab52]">
-                          {selectedCategoryIds.length} / 2 selected
+                          {selectedCategoryIds.length} selected
                         </span>
                       </div>
                       {selectableCategories.length === 0 ? (
                         <div className="rounded-lg border border-dashed border-[#2c2c35] bg-[#0e0e12] px-3 py-2.5 text-xs text-zinc-500">
-                          No categories created yet. Add categories in the Categories tab first.
+                          No video or &ldquo;both&rdquo; categories found. Add one in the Categories tab first.
                         </div>
                       ) : (
                         <div className="flex flex-wrap gap-2">
                           {selectableCategories.map((cat) => {
-                            const selected = selectedCategoryIds.includes(cat.id);
+                            const selected = selectedCategoryIds.includes(
+                              toBaseCategoryId(cat.id)
+                            );
                             return (
                               <button
                                 key={cat.id}
@@ -1564,7 +1596,7 @@ export function PostsView({
                         </div>
                       )}
                       <p className="text-[11px] text-zinc-500">
-                        Select 1 or 2 categories — clicking a selected category deselects it.
+                        Select one or more categories — clicking a selected category deselects it.
                       </p>
                     </div>
 
@@ -1886,17 +1918,19 @@ export function PostsView({
                       <div className="flex items-center justify-between gap-2">
                         <FieldLabel required>Categories</FieldLabel>
                         <span className="rounded bg-[#1a1a22] px-2 py-0.5 font-mono text-[11px] text-[#ffab52]">
-                          {selectedCategoryIds.length} / 2 selected
+                          {selectedCategoryIds.length} selected
                         </span>
                       </div>
                       {selectableCategories.length === 0 ? (
                         <div className="rounded-lg border border-dashed border-[#2c2c35] bg-[#0e0e12] px-3 py-2.5 text-xs text-zinc-500">
-                          No categories created yet. Add categories in the Categories tab first.
+                          No photo or &ldquo;both&rdquo; categories found. Add one in the Categories tab first.
                         </div>
                       ) : (
                         <div className="flex flex-wrap gap-2">
                           {selectableCategories.map((cat) => {
-                            const selected = selectedCategoryIds.includes(cat.id);
+                            const selected = selectedCategoryIds.includes(
+                              toBaseCategoryId(cat.id)
+                            );
                             return (
                               <button
                                 key={cat.id}
@@ -1924,7 +1958,7 @@ export function PostsView({
                         </div>
                       )}
                       <p className="text-[11px] text-zinc-500">
-                        Select 1 or 2 categories — clicking a selected category deselects it.
+                        Select one or more categories — clicking a selected category deselects it.
                       </p>
                     </div>
 
