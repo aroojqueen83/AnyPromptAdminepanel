@@ -22,6 +22,7 @@ import type {
   PromptTool,
 } from '../types';
 import { formatBytes, type DriveMediaFile } from '../services/driveService';
+import { compressImageUnder100KB } from '../utils/imageCompression';
 import { MediaThumb } from './MediaThumb';
 import {
   ConfirmDialog,
@@ -68,55 +69,6 @@ const VIDEO_QUICK_TOOLS: QuickToolOption[] = [
     aiToolType: 'gemini',
   },
 ];
-
-async function compressImageToWebPBlob(
-  file: File,
-  maxSize = 1280,
-  qualityPct = 82
-): Promise<{
-  blob: Blob;
-  width: number;
-  height: number;
-  kb: number;
-  fileName: string;
-}> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Could not decode selected image.'));
-      el.src = objectUrl;
-    });
-
-    const ratio = Math.min(1, maxSize / Math.max(img.width, img.height));
-    const width = Math.max(1, Math.round(img.width * ratio));
-    const height = Math.max(1, Math.round(img.height * ratio));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas compression unavailable.');
-    ctx.drawImage(img, 0, 0, width, height);
-
-    const quality = Math.min(1, Math.max(0.1, qualityPct / 100));
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error('WebP encoding failed.'))),
-        'image/webp',
-        quality
-      );
-    });
-
-    const baseName = file.name.replace(/\.[^.]+$/, '') || `image-${Date.now()}`;
-    const safeName = `${baseName}.webp`;
-    const kb = Math.max(1, Math.round(blob.size / 1024));
-    return { blob, width, height, kb, fileName: safeName };
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
 
 function createEmptyPost(
   mediaMode: 'video' | 'image',
@@ -508,7 +460,10 @@ export function PostsView({
     });
 
     try {
-      const compressed = await compressImageToWebPBlob(file, 1280, 82);
+      const compressed = await compressImageUnder100KB(file, {
+        maxDimension: 1280,
+        initialQualityPct: 82,
+      });
       const uploaded = await onUploadMediaToDrive(
         compressed.blob,
         compressed.fileName,

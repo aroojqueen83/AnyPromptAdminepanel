@@ -26,6 +26,7 @@ import {
   uploadBlobToDrive,
   type DriveMediaFile,
 } from '../services/driveService';
+import { compressImageUnder100KB } from '../utils/imageCompression';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { ConfirmDialog, FieldLabel, formatDateTime, inputClassName } from './ui';
 
@@ -171,18 +172,29 @@ export function StorageSettingsCard({
         await onSaveStorage(current);
       }
 
+      let uploadPayload: Blob = file;
+      let uploadName = file.name;
+      let compressedNote = '';
+      if (activeTab === 'image') {
+        const compressed = await compressImageUnder100KB(file);
+        uploadPayload = compressed.blob;
+        uploadName = compressed.fileName;
+        setUploadFileName(uploadName);
+        compressedNote = ` (~${compressed.kb} KB)`;
+      }
+
       const targetFolderId =
         activeTab === 'image' ? current.imagesFolderId : current.videosFolderId;
       await uploadBlobToDrive(
         driveToken,
-        file,
-        file.name,
+        uploadPayload,
+        uploadName,
         targetFolderId,
         activeTab,
         (pct) => setUploadProgress(pct)
       );
       onToast(
-        `Uploaded "${file.name}" to ${current.folderName}/${activeTab === 'image' ? 'Images' : 'Videos'}`,
+        `Uploaded "${uploadName}"${compressedNote} to ${current.folderName}/${activeTab === 'image' ? 'Images' : 'Videos'}`,
         'success'
       );
       await fetchFiles();

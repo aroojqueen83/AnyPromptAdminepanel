@@ -17,6 +17,7 @@ import type {
   PostItem,
 } from '../types';
 import type { DriveMediaFile } from '../services/driveService';
+import { compressImageUnder100KB } from '../utils/imageCompression';
 import {
   DEFAULT_AUTO_NOTIFY_SETTINGS,
   formatAutoNotifyBodyWithBatch,
@@ -42,55 +43,6 @@ function getPostThumbnail(post?: PostItem): string {
     post.referenceThumbnailUrl ||
     ''
   ).trim();
-}
-
-async function compressImageToWebPBlob(
-  file: File,
-  maxSize: number,
-  qualityPct: number
-): Promise<{
-  blob: Blob;
-  width: number;
-  height: number;
-  kb: number;
-  fileName: string;
-}> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Could not decode selected image.'));
-      el.src = objectUrl;
-    });
-
-    const scale = Math.min(1, maxSize / Math.max(img.width, img.height, 1));
-    const targetW = Math.max(1, Math.round(img.width * scale));
-    const targetH = Math.max(1, Math.round(img.height * scale));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Canvas 2D context is unavailable.');
-    }
-    ctx.drawImage(img, 0, 0, targetW, targetH);
-
-    const q = Math.min(1, Math.max(0.1, qualityPct / 100));
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error('WebP encoding failed.'))),
-        'image/webp',
-        q
-      );
-    });
-    const baseName = file.name.replace(/\.[^.]+$/, '') || `banner-${Date.now()}`;
-    const kb = Math.max(1, Math.round(blob.size / 1024));
-    return { blob, width: targetW, height: targetH, kb, fileName: `${baseName}.webp` };
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
 }
 
 export function NotificationsView({
@@ -195,11 +147,10 @@ export function NotificationsView({
     setUploadProgress(0);
     setCompressNote(null);
     try {
-      const compressed = await compressImageToWebPBlob(
-        selectedFile,
-        Math.max(120, Number(maxDimension) || 1280),
-        Math.min(100, Math.max(10, Number(qualityPct) || 82))
-      );
+      const compressed = await compressImageUnder100KB(selectedFile, {
+        maxDimension: Math.max(200, Number(maxDimension) || 1280),
+        initialQualityPct: Math.min(100, Math.max(15, Number(qualityPct) || 82)),
+      });
 
       const uploaded = await onUploadMediaToDrive(
         compressed.blob,
@@ -533,7 +484,7 @@ export function NotificationsView({
                   <div className="rounded-lg border border-[#23232b] bg-[#121216] px-3 py-2">
                     <div className="text-[10px] text-zinc-500">Format</div>
                     <div className="mt-0.5 font-mono text-xs font-medium text-zinc-200">
-                      WebP
+                      WebP (&lt;100 KB)
                     </div>
                   </div>
                   <div className="rounded-lg border border-[#23232b] bg-[#121216] px-3 py-2">

@@ -14,6 +14,10 @@ import {
 } from 'firebase/auth';
 import { LIVE_FIREBASE_CONFIG } from '../data/defaults';
 import type { DriveStorageSettings } from '../types';
+import {
+  MAX_IMAGE_UPLOAD_BYTES,
+  compressImageUnder100KB,
+} from '../utils/imageCompression';
 
 export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
@@ -340,8 +344,19 @@ export async function uploadBlobToDrive(
   kind: 'image' | 'video',
   onProgress?: (percent: number) => void
 ): Promise<DriveMediaFile> {
+  let finalBlob = blob;
+  let finalFileName = fileName;
+  if (kind === 'image' && finalBlob.size > MAX_IMAGE_UPLOAD_BYTES) {
+    const compressed = await compressImageUnder100KB(finalBlob, {
+      fileName: finalFileName,
+      maxBytes: MAX_IMAGE_UPLOAD_BYTES,
+    });
+    finalBlob = compressed.blob;
+    finalFileName = compressed.fileName;
+  }
+
   const mimeType =
-    blob.type || (kind === 'video' ? 'video/mp4' : 'image/webp');
+    finalBlob.type || (kind === 'video' ? 'video/mp4' : 'image/webp');
 
   const initRes = await fetch(
     `${DRIVE_UPLOAD_BASE}/files?uploadType=resumable&fields=id,name,mimeType,size,createdTime,webViewLink,thumbnailLink`,
@@ -351,10 +366,10 @@ export async function uploadBlobToDrive(
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json; charset=UTF-8',
         'X-Upload-Content-Type': mimeType,
-        'X-Upload-Content-Length': String(blob.size),
+        'X-Upload-Content-Length': String(finalBlob.size),
       },
       body: JSON.stringify({
-        name: fileName,
+        name: finalFileName,
         parents: [folderId],
       }),
     }
@@ -422,7 +437,7 @@ export async function uploadBlobToDrive(
       reject(new Error('Network error while uploading to Google Drive.'));
     };
 
-    xhr.send(blob);
+    xhr.send(finalBlob);
   });
 
   // Make the uploaded media publicly viewable so the app can display HTTPS links
@@ -439,7 +454,7 @@ export async function uploadBlobToDrive(
     id: uploaded.id,
     name: uploaded.name,
     mimeType: uploaded.mimeType || mimeType,
-    sizeBytes: Number(uploaded.size ?? blob.size) || 0,
+    sizeBytes: Number(uploaded.size ?? finalBlob.size) || 0,
     createdTime: uploaded.createdTime || new Date().toISOString(),
     webViewLink:
       uploaded.webViewLink ||
