@@ -330,7 +330,7 @@ export function FirebaseSetupView({
                 className={`h-3.5 w-3.5 ${seeding ? 'animate-spin' : ''}`}
               />
               <span>
-                {seeding ? 'Checking...' : 'Seed Missing Sample Docs'}
+                {seeding ? 'Checking...' : 'Sync Missing Settings Docs'}
               </span>
             </button>
           </div>

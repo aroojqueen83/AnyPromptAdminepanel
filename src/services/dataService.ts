@@ -30,11 +30,8 @@ import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_APP_UPDATE_SETTINGS,
   DEFAULT_AUTO_NOTIFY_SETTINGS,
-  DEFAULT_CATEGORIES,
   DEFAULT_DRIVE_STORAGE_SETTINGS,
-  DEFAULT_NOTIFICATIONS,
   DEFAULT_PAGINATION_SETTINGS,
-  DEFAULT_POSTS,
   DEFAULT_STUDIO_INFO,
   LIVE_FIREBASE_CONFIG,
   formatAutoNotifyBodyWithBatch,
@@ -713,15 +710,21 @@ function normalizeDriveStorageSettings(
   };
 }
 
+function clearStaleDemoLocalCache(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEYS.posts);
+    window.localStorage.removeItem(STORAGE_KEYS.categories);
+    window.localStorage.removeItem(STORAGE_KEYS.notifications);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export function readLocalFallbackBundle(): LoadedAdminData {
+  clearStaleDemoLocalCache();
   return {
-    posts: readJson<Partial<PostItem>[]>(STORAGE_KEYS.posts, DEFAULT_POSTS).map(
-      (p, i) => normalizePost(p, i)
-    ),
-    categories: readJson<Partial<CategoryItem>[]>(
-      STORAGE_KEYS.categories,
-      DEFAULT_CATEGORIES
-    ).map((c, i) => normalizeCategory(c, i)),
+    posts: [],
+    categories: [],
     ads: normalizeAdsSettings(
       readJson<Partial<AdsSettings>>(STORAGE_KEYS.ads, {})
     ),
@@ -737,10 +740,7 @@ export function readLocalFallbackBundle(): LoadedAdminData {
     studio: normalizeStudioSettings(
       readJson<Partial<StudioInfoSettings>>(STORAGE_KEYS.studio, {})
     ),
-    notifications: readJson<Partial<NotificationItem>[]>(
-      STORAGE_KEYS.notifications,
-      DEFAULT_NOTIFICATIONS
-    ).map((n, i) => normalizeNotification(n, i)),
+    notifications: [],
     autoNotify: normalizeAutoNotifySettings(
       readJson<Partial<AutoNotifySettings>>(STORAGE_KEYS.autoNotify, {})
     ),
@@ -784,58 +784,37 @@ export async function loadAllData(
   const seedWrites: Promise<void>[] = [];
   let seededDocsCount = 0;
 
-  let posts: PostItem[];
-  if (postsSnap.empty) {
-    posts = DEFAULT_POSTS.map((p, i) => normalizePost(p, i));
-    for (const post of posts) {
-      seedWrites.push(setDoc(doc(db, 'posts', post.id), post));
-      seededDocsCount += 1;
-    }
-  } else {
-    posts = postsSnap.docs
-      .map((d, i) => normalizePost({ ...(d.data() as Partial<PostItem>), id: d.id }, i))
-      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-  }
-
-  let categories: CategoryItem[];
-  if (catsSnap.empty) {
-    categories = DEFAULT_CATEGORIES.map((c, i) => normalizeCategory(c, i));
-    for (const cat of categories) {
-      seedWrites.push(setDoc(doc(db, 'categories', cat.id), cat));
-      seededDocsCount += 1;
-    }
-  } else {
-    categories = catsSnap.docs
-      .map((d, i) =>
-        normalizeCategory({ ...(d.data() as Partial<CategoryItem>), id: d.id }, i)
-      )
-      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-  }
-
-  let notifications: NotificationItem[];
-  if (notifSnap.empty && postsSnap.empty && catsSnap.empty) {
-    notifications = DEFAULT_NOTIFICATIONS.map((n, i) =>
-      normalizeNotification(n, i)
-    );
-    for (const n of notifications) {
-      seedWrites.push(
-        setDoc(
-          doc(db, 'notifications', n.id),
-          buildNotificationFirestorePayload(n)
+  // Never auto-seed sample posts, categories, or notifications on load/refresh.
+  // If the user deletes them from Firestore, they must stay deleted.
+  const posts: PostItem[] = postsSnap.empty
+    ? []
+    : postsSnap.docs
+        .map((d, i) =>
+          normalizePost({ ...(d.data() as Partial<PostItem>), id: d.id }, i)
         )
-      );
-      seededDocsCount += 1;
-    }
-  } else {
-    notifications = notifSnap.docs
-      .map((d, i) =>
-        normalizeNotification(
-          { ...(d.data() as Record<string, unknown>), id: d.id },
-          i
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+
+  const categories: CategoryItem[] = catsSnap.empty
+    ? []
+    : catsSnap.docs
+        .map((d, i) =>
+          normalizeCategory(
+            { ...(d.data() as Partial<CategoryItem>), id: d.id },
+            i
+          )
         )
-      )
-      .sort((a, b) => b.sentAt.localeCompare(a.sentAt));
-  }
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+
+  const notifications: NotificationItem[] = notifSnap.empty
+    ? []
+    : notifSnap.docs
+        .map((d, i) =>
+          normalizeNotification(
+            { ...(d.data() as Record<string, unknown>), id: d.id },
+            i
+          )
+        )
+        .sort((a, b) => b.sentAt.localeCompare(a.sentAt));
 
   let ads: AdsSettings;
   if (!adsSnap.exists()) {
@@ -929,6 +908,8 @@ export async function loadAllData(
     await Promise.all(seedWrites);
   }
 
+  clearStaleDemoLocalCache();
+
   return {
     posts,
     categories,
@@ -988,7 +969,10 @@ export async function deletePostRecord(
   allPosts: PostItem[],
   useFirestore: boolean
 ): Promise<PostItem[]> {
-  if (useFirestore && firestoreInstance) {
+  if (useFirestore) {
+    if (!firestoreInstance) {
+      throw new Error('Firestore is not connected. Please reconnect and try again.');
+    }
     await deleteDoc(doc(firestoreInstance, 'posts', id));
   }
   const next = allPosts.filter((p) => p.id !== id);
@@ -1018,7 +1002,10 @@ export async function deleteCategoryRecord(
   allCategories: CategoryItem[],
   useFirestore: boolean
 ): Promise<CategoryItem[]> {
-  if (useFirestore && firestoreInstance) {
+  if (useFirestore) {
+    if (!firestoreInstance) {
+      throw new Error('Firestore is not connected. Please reconnect and try again.');
+    }
     await deleteDoc(doc(firestoreInstance, 'categories', id));
   }
   const next = allCategories.filter((c) => c.id !== id);
@@ -1301,7 +1288,10 @@ export async function deleteNotificationRecord(
   allNotifications: NotificationItem[],
   useFirestore: boolean
 ): Promise<NotificationItem[]> {
-  if (useFirestore && firestoreInstance) {
+  if (useFirestore) {
+    if (!firestoreInstance) {
+      throw new Error('Firestore is not connected. Please reconnect and try again.');
+    }
     await deleteDoc(doc(firestoreInstance, 'notifications', id));
   }
   const next = allNotifications.filter((n) => n.id !== id);

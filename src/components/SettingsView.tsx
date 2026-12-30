@@ -75,7 +75,7 @@ export function SettingsView({
   onSaveAutoNotify: (next: AutoNotifySettings) => Promise<void>;
   onResetAutoCounter: () => Promise<void>;
   onSendAutoNow: () => Promise<void>;
-  onDriveSignIn: () => Promise<void>;
+  onDriveSignIn: () => Promise<unknown>;
   onDriveSignOut: () => Promise<void>;
   onDriveAuthExpired: () => void;
   onSaveDriveStorage: (next: DriveStorageSettings) => Promise<void>;

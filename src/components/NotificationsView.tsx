@@ -119,7 +119,7 @@ export function NotificationsView({
   driveConnected: boolean;
   driveFolderName: string;
   driveSigningIn: boolean;
-  onDriveSignIn: () => Promise<void>;
+  onDriveSignIn: () => Promise<unknown>;
   onUploadMediaToDrive: (
     blob: Blob,
     fileName: string,
@@ -601,7 +601,7 @@ export function NotificationsView({
                         onClick={onDriveSignIn}
                         className="orange-gradient orange-gradient-hover rounded-md px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-60"
                       >
-                        {driveSigningIn ? 'Connecting...' : 'Connect Drive'}
+                        {driveSigningIn ? 'Connecting...' : 'Continue with Google'}
                       </button>
                     </div>
                   )}

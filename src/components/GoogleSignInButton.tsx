@@ -2,7 +2,7 @@ export function GoogleSignInButton({
   onClick,
   disabled,
   loading,
-  label = 'Sign in with Google',
+  label = 'Continue with Google',
 }: {
   onClick: () => void;
   disabled?: boolean;

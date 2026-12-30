@@ -269,7 +269,7 @@ export function PostsView({
   driveConnected: boolean;
   driveFolderName: string;
   driveSigningIn: boolean;
-  onDriveSignIn: () => Promise<void>;
+  onDriveSignIn: () => Promise<unknown>;
   onOpenDriveSettings: () => void;
   onUploadMediaToDrive: (
     blob: Blob,
@@ -677,7 +677,7 @@ export function PostsView({
                   onClick={onDriveSignIn}
                   className="orange-gradient orange-gradient-hover rounded-md px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-60"
                 >
-                  {driveSigningIn ? 'Connecting...' : 'Connect Drive'}
+                  {driveSigningIn ? 'Connecting...' : 'Continue with Google'}
                 </button>
                 <button
                   type="button"

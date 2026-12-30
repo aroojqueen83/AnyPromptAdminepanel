@@ -52,17 +52,21 @@ function getDriveAuth(): Auth {
   return driveAuthInstance;
 }
 
-function createDriveProvider(): GoogleAuthProvider {
+function createDriveProvider(loginHintEmail?: string): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
   for (const scope of GOOGLE_DRIVE_SCOPES) {
     provider.addScope(scope);
+  }
+  if (loginHintEmail) {
+    provider.setCustomParameters({ login_hint: loginHintEmail });
   }
   return provider;
 }
 
 export function initDriveAuth(
   onAuthSuccess?: (user: User, token: string) => void,
-  onAuthFailure?: () => void
+  onAuthFailure?: () => void,
+  onUserWithoutToken?: (user: User) => void
 ): () => void {
   const auth = getDriveAuth();
   return onAuthStateChanged(auth, (user: User | null) => {
@@ -71,7 +75,11 @@ export function initDriveAuth(
         onAuthSuccess?.(user, cachedAccessToken);
       } else if (!isSigningIn) {
         cachedAccessToken = null;
-        onAuthFailure?.();
+        if (onUserWithoutToken) {
+          onUserWithoutToken(user);
+        } else {
+          onAuthFailure?.();
+        }
       }
     } else {
       cachedAccessToken = null;
@@ -80,12 +88,15 @@ export function initDriveAuth(
   });
 }
 
-export async function signInToGoogleDrive(): Promise<{
+export async function signInToGoogleDrive(
+  loginHintEmail?: string
+): Promise<{
   user: User;
   accessToken: string;
 }> {
   const auth = getDriveAuth();
-  const provider = createDriveProvider();
+  const hint = loginHintEmail || auth.currentUser?.email || undefined;
+  const provider = createDriveProvider(hint);
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);

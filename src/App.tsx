@@ -207,6 +207,11 @@ export default function App() {
           setDriveUser(null);
           setDriveToken(null);
           setDriveAuthChecking(false);
+        },
+        (rememberedUser) => {
+          setDriveUser(rememberedUser);
+          setDriveToken(null);
+          setDriveAuthChecking(false);
         }
       );
     } catch (err) {
@@ -483,11 +488,13 @@ export default function App() {
     pushToast('Google Drive session expired — please reconnect', 'error');
   }, [pushToast]);
 
-  const handleDriveSignIn = useCallback(async () => {
+  const handleDriveSignIn = useCallback(async (): Promise<string | null> => {
     setDriveSigningIn(true);
     setDriveAuthNotice(undefined);
     try {
-      const { user, accessToken } = await signInToGoogleDrive();
+      const { user, accessToken } = await signInToGoogleDrive(
+        driveUser?.email ?? undefined
+      );
       setDriveUser(user);
       setDriveToken(accessToken);
 
@@ -504,7 +511,7 @@ export default function App() {
       } catch (folderErr) {
         if (folderErr instanceof DriveAuthError) {
           handleDriveAuthExpired();
-          return;
+          return null;
         }
         pushToast(
           folderErr instanceof Error
@@ -513,6 +520,7 @@ export default function App() {
           'info'
         );
       }
+      return accessToken;
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -532,10 +540,17 @@ export default function App() {
         setDriveAuthNotice(msg);
         pushToast(msg, 'error');
       }
+      return null;
     } finally {
       setDriveSigningIn(false);
     }
-  }, [driveStorage, handleSaveDriveStorage, handleDriveAuthExpired, pushToast]);
+  }, [
+    driveUser?.email,
+    driveStorage,
+    handleSaveDriveStorage,
+    handleDriveAuthExpired,
+    pushToast,
+  ]);
 
   const handleDriveSignOut = useCallback(async () => {
     try {
@@ -561,21 +576,25 @@ export default function App() {
       kind: 'image' | 'video',
       onProgress?: (percent: number) => void
     ): Promise<DriveMediaFile> => {
-      if (!driveToken) {
+      let activeToken = driveToken;
+      if (!activeToken) {
+        activeToken = await handleDriveSignIn();
+      }
+      if (!activeToken) {
         throw new Error(
-          'Google Drive is not connected. Connect Google Drive first to upload images and videos.'
+          'Google Drive connection cancelled. Please click Continue with Google to upload.'
         );
       }
       try {
         let current = driveStorage;
         if (!current.imagesFolderId || !current.videosFolderId) {
-          current = await ensureDriveStorageFolders(driveToken, current);
+          current = await ensureDriveStorageFolders(activeToken, current);
           await handleSaveDriveStorage(current);
         }
         const targetFolderId =
           kind === 'image' ? current.imagesFolderId : current.videosFolderId;
         return await uploadBlobToDrive(
-          driveToken,
+          activeToken,
           blob,
           fileName,
           targetFolderId,
@@ -589,7 +608,13 @@ export default function App() {
         throw err;
       }
     },
-    [driveToken, driveStorage, handleSaveDriveStorage, handleDriveAuthExpired]
+    [
+      driveToken,
+      driveStorage,
+      handleDriveSignIn,
+      handleSaveDriveStorage,
+      handleDriveAuthExpired,
+    ]
   );
 
   const handleSaveAutoNotify = async (nextAuto: AutoNotifySettings) => {
@@ -713,8 +738,8 @@ export default function App() {
       await hydrateData(firebaseConfig, false);
       pushToast(
         seeded > 0
-          ? `Seeded ${seeded} missing documents to Firestore`
-          : 'All collections and settings already exist in Firestore',
+          ? `Created ${seeded} missing settings documents in Firestore`
+          : 'All settings documents already exist in Firestore',
         'info'
       );
     } catch (err) {

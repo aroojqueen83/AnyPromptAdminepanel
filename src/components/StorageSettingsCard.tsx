@@ -48,7 +48,7 @@ export function StorageSettingsCard({
   driveAuthChecking: boolean;
   driveSigningIn: boolean;
   driveAuthNotice?: string;
-  onSignIn: () => Promise<void>;
+  onSignIn: () => Promise<unknown>;
   onSignOut: () => Promise<void>;
   onAuthExpired: () => void;
   onSaveStorage: (next: DriveStorageSettings) => Promise<void>;
@@ -261,21 +261,31 @@ export function StorageSettingsCard({
               className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
                 driveToken && driveUser
                   ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                  : driveUser
+                  ? 'border border-amber-500/35 bg-amber-500/15 text-amber-300'
                   : 'border border-zinc-700 bg-zinc-800/80 text-zinc-400'
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  driveToken && driveUser ? 'bg-emerald-400' : 'bg-zinc-500'
+                  driveToken && driveUser
+                    ? 'bg-emerald-400'
+                    : driveUser
+                    ? 'bg-amber-400'
+                    : 'bg-zinc-500'
                 }`}
               />
-              {driveToken && driveUser ? 'Connected' : 'Not Connected'}
+              {driveToken && driveUser
+                ? 'Connected'
+                : driveUser
+                ? 'Session Paused'
+                : 'Not Connected'}
             </span>
           </div>
           <p className="mt-1 text-xs text-zinc-500">
-            Store post images, thumbnails, reference videos, and notification
-            banners inside a dedicated folder in your Google Drive. Folder IDs
-            sync to{' '}
+            Images, thumbnails, and media files only — all post fields,
+            categories, notifications, and settings stay in Firebase Firestore.
+            Only folder IDs sync to{' '}
             <span className="font-mono text-zinc-400">settings/storage</span>.
           </p>
         </div>
@@ -286,34 +296,124 @@ export function StorageSettingsCard({
 
       {driveAuthChecking ? (
         <div className="h-24 animate-pulse rounded-xl border border-[#1f1f27] bg-[#0c0c10]" />
-      ) : !driveUser || !driveToken ? (
+      ) : !driveToken || !driveUser ? (
         <div className="space-y-4 rounded-xl border border-[#24242d] bg-[#0c0c10] p-5">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1.5">
-              <div className="text-sm font-semibold text-white">
-                Connect your Google Drive
+          {driveUser ? (
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-center gap-3">
+                {driveUser.photoURL ? (
+                  <img
+                    src={driveUser.photoURL}
+                    alt={driveUser.displayName || 'Google account'}
+                    className="h-10 w-10 shrink-0 rounded-full border border-[#2c2c35] object-cover"
+                  />
+                ) : (
+                  <div className="orange-gradient flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white">
+                    {userInitial}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-white">
+                    {driveUser.displayName || 'Google Drive Account'}
+                  </div>
+                  <div className="truncate text-xs text-zinc-400">
+                    {driveUser.email} · Tap resume to continue uploading
+                  </div>
+                </div>
               </div>
-              <p className="max-w-xl text-xs leading-relaxed text-zinc-400">
-                Sign in with Google to create and manage your dedicated{' '}
-                <span className="font-medium text-zinc-200">
-                  {storage.folderName || 'AnyPrompt Media'}
-                </span>{' '}
-                folder with{' '}
-                <span className="font-medium text-zinc-200">Images</span> and{' '}
-                <span className="font-medium text-zinc-200">Videos</span>{' '}
-                subfolders. Only files created by AnyPrompt Admin are accessed
-                (<span className="font-mono text-[11px]">drive.file</span>{' '}
-                scope).
-              </p>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <GoogleSignInButton
+                  onClick={onSignIn}
+                  loading={driveSigningIn}
+                  label="Resume Drive"
+                />
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-[#2c2c35] bg-[#15151a] px-3 text-xs font-medium text-zinc-300 transition-colors hover:bg-[#1f1f27] hover:text-white"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Switch</span>
+                </button>
+              </div>
             </div>
-            <div className="shrink-0">
-              <GoogleSignInButton
-                onClick={onSignIn}
-                loading={driveSigningIn}
-                label="Sign in with Google"
-              />
+          ) : (
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1.5">
+                <div className="text-sm font-semibold text-white">
+                  Connect your Google Drive
+                </div>
+                <p className="max-w-xl text-xs leading-relaxed text-zinc-400">
+                  Continue with Google to create and manage your dedicated{' '}
+                  <span className="font-medium text-zinc-200">
+                    {storage.folderName || 'AnyPrompt Media'}
+                  </span>{' '}
+                  folder with{' '}
+                  <span className="font-medium text-zinc-200">Images</span> and{' '}
+                  <span className="font-medium text-zinc-200">Videos</span>{' '}
+                  subfolders. Only files created by AnyPrompt Admin are accessed
+                  (<span className="font-mono text-[11px]">drive.file</span>{' '}
+                  scope).
+                </p>
+              </div>
+              <div className="shrink-0">
+                <GoogleSignInButton
+                  onClick={onSignIn}
+                  loading={driveSigningIn}
+                  label="Continue with Google"
+                />
+              </div>
             </div>
-          </div>
+          )}
+
+          {foldersReady && (
+            <div className="grid grid-cols-1 gap-3 border-t border-[#1e1e26] pt-4 sm:grid-cols-3">
+              {[
+                {
+                  label: storage.folderName || 'AnyPrompt Media',
+                  role: 'Root Folder',
+                  id: storage.rootFolderId,
+                  icon: FolderCheck,
+                },
+                {
+                  label: 'Images',
+                  role: 'Thumbnails & banners',
+                  id: storage.imagesFolderId,
+                  icon: ImageIcon,
+                },
+                {
+                  label: 'Videos',
+                  role: 'Reference videos',
+                  id: storage.videosFolderId,
+                  icon: Film,
+                },
+              ].map((folder) => {
+                const Icon = folder.icon;
+                return (
+                  <a
+                    key={folder.role}
+                    href={buildDriveFolderUrl(folder.id)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group flex items-center justify-between gap-2 rounded-lg border border-[#24242d] bg-[#131318] px-3.5 py-2.5 transition-colors hover:border-[#ff7a18]/50 hover:bg-[#191920]"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Icon className="h-4 w-4 shrink-0 text-[#ff9a24]" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-white">
+                          {folder.label}
+                        </div>
+                        <div className="truncate text-[10px] text-zinc-500">
+                          {folder.role}
+                        </div>
+                      </div>
+                    </div>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-zinc-500 transition-colors group-hover:text-[#ffab52]" />
+                  </a>
+                );
+              })}
+            </div>
+          )}
 
           {driveAuthNotice && (
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
