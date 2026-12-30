@@ -14,6 +14,7 @@ import {
   Star,
   Flame,
   HardDrive,
+  Check,
 } from 'lucide-react';
 import type {
   AiToolType,
@@ -88,6 +89,8 @@ function createEmptyPost(
     prompt: '',
     categoryId: matchingCat?.id ?? '',
     categoryName: matchingCat?.name ?? '',
+    categoryIds: matchingCat ? [matchingCat.id] : [],
+    categoryNames: matchingCat ? [matchingCat.name] : [],
     tool: mediaMode === 'video' ? 'ChatGPT' : 'Gemini',
     aiToolType: mediaMode === 'video' ? 'chatgpt' : 'gemini',
     toolName: mediaMode === 'video' ? 'Try in ChatGPT' : 'Try in Gemini',
@@ -153,6 +156,32 @@ function createEmptyPost(
 function isPostOfMode(post: PostItem, mediaMode: 'video' | 'image'): boolean {
   if (mediaMode === 'video') return post.type === 'video';
   return post.type === 'image' || post.type === 'photo';
+}
+
+function getPostCategoryIds(post: PostItem): string[] {
+  const list =
+    post.categoryIds && post.categoryIds.length > 0
+      ? post.categoryIds
+      : post.categoryId
+        ? [post.categoryId]
+        : [];
+  return Array.from(new Set(list.map((id) => id.trim()).filter(Boolean))).slice(
+    0,
+    2
+  );
+}
+
+function getPostCategoryNames(post: PostItem): string[] {
+  const list =
+    post.categoryNames && post.categoryNames.length > 0
+      ? post.categoryNames
+      : post.categoryName
+        ? [post.categoryName]
+        : [];
+  return Array.from(new Set(list.map((n) => n.trim()).filter(Boolean))).slice(
+    0,
+    2
+  );
 }
 
 function ModeToggle({
@@ -325,8 +354,14 @@ export function PostsView({
     const resolvedPrompt = post.prompt || post.step1Prompt || '';
     const resolvedToolName = post.toolName || post.step1ToolName || '';
     const resolvedToolUrl = post.toolUrl || post.step1ToolUrl || '';
+    const existingCatIds = getPostCategoryIds(post);
+    const existingCatNames = getPostCategoryNames(post);
     setFormState({
       ...post,
+      categoryId: existingCatIds[0] || post.categoryId || '',
+      categoryName: existingCatNames[0] || post.categoryName || '',
+      categoryIds: existingCatIds,
+      categoryNames: existingCatNames,
       title: resolvedTitle,
       description: resolvedDescription,
       prompt: resolvedPrompt,
@@ -357,7 +392,10 @@ export function PostsView({
   const filteredPosts = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = modePosts.filter((post) => {
-      if (categoryFilter !== 'all' && post.categoryId !== categoryFilter) {
+      if (
+        categoryFilter !== 'all' &&
+        !getPostCategoryIds(post).includes(categoryFilter)
+      ) {
         return false;
       }
       if (statusFilter === 'featured' && !post.isFeatured) return false;
@@ -371,6 +409,9 @@ export function PostsView({
         post.prompt.toLowerCase().includes(q) ||
         post.step1Prompt.toLowerCase().includes(q) ||
         post.categoryName.toLowerCase().includes(q) ||
+        getPostCategoryNames(post).some((name) =>
+          name.toLowerCase().includes(q)
+        ) ||
         post.tool.toLowerCase().includes(q) ||
         post.toolName.toLowerCase().includes(q) ||
         post.step1ToolName.toLowerCase().includes(q)
@@ -423,13 +464,35 @@ export function PostsView({
     }
   };
 
-  const handleCategoryChange = (categoryId: string) => {
-    const selected = categories.find((c) => c.id === categoryId);
-    setFormState((prev) => ({
-      ...prev,
-      categoryId,
-      categoryName: selected?.name ?? prev.categoryName,
-    }));
+  const selectedCategoryIds = useMemo(
+    () => getPostCategoryIds(formState),
+    [formState]
+  );
+
+  const handleToggleCategory = (categoryId: string) => {
+    setFormState((prev) => {
+      const currentIds = getPostCategoryIds(prev);
+      const exists = currentIds.includes(categoryId);
+      let nextIds: string[];
+      if (exists) {
+        nextIds = currentIds.filter((id) => id !== categoryId);
+      } else if (currentIds.length < 2) {
+        nextIds = [...currentIds, categoryId];
+      } else {
+        // Max 2 categories: replace the 2nd slot so switching is effortless
+        nextIds = [currentIds[0], categoryId];
+      }
+      const nextNames = nextIds
+        .map((id) => categories.find((c) => c.id === id)?.name ?? '')
+        .filter(Boolean);
+      return {
+        ...prev,
+        categoryId: nextIds[0] ?? '',
+        categoryName: nextNames[0] ?? '',
+        categoryIds: nextIds,
+        categoryNames: nextNames,
+      };
+    });
   };
 
   const handleImageFileSelect = async (
@@ -706,8 +769,8 @@ export function PostsView({
       return;
     }
 
-    if (!formState.categoryId) {
-      setFormError('Category is required.');
+    if (selectedCategoryIds.length === 0) {
+      setFormError('Please select at least 1 category (up to 2).');
       return;
     }
 
@@ -741,7 +804,20 @@ export function PostsView({
     setSaving(true);
     setFormError('');
     try {
-      const selectedCat = categories.find((c) => c.id === formState.categoryId);
+      const resolvedCats = selectedCategoryIds
+        .map((id) => categories.find((c) => c.id === id))
+        .filter((c): c is CategoryItem => Boolean(c));
+      const finalCategoryIds =
+        resolvedCats.length > 0
+          ? resolvedCats.map((c) => c.id)
+          : selectedCategoryIds;
+      const finalCategoryNames =
+        resolvedCats.length > 0
+          ? resolvedCats.map((c) => c.name)
+          : getPostCategoryNames(formState);
+      const primaryCategoryId = finalCategoryIds[0] || formState.categoryId;
+      const primaryCategoryName =
+        finalCategoryNames[0] || formState.categoryName.trim();
       const now = new Date().toISOString();
       const trimmedRefVideo = formState.referenceVideoUrl.trim();
       const trimmedRefThumb = (
@@ -771,7 +847,10 @@ export function PostsView({
               ...formState,
               type: 'video',
               title: trimmedTitle,
-              categoryName: selectedCat?.name ?? formState.categoryName.trim(),
+              categoryId: primaryCategoryId,
+              categoryName: primaryCategoryName,
+              categoryIds: finalCategoryIds,
+              categoryNames: finalCategoryNames,
               description: trimmedDescription,
               prompt: trimmedPrompt,
               thumbUrl: trimmedThumb,
@@ -794,7 +873,10 @@ export function PostsView({
               ...formState,
               type: 'image',
               title: formState.title.trim(),
-              categoryName: selectedCat?.name ?? formState.categoryName.trim(),
+              categoryId: primaryCategoryId,
+              categoryName: primaryCategoryName,
+              categoryIds: finalCategoryIds,
+              categoryNames: finalCategoryNames,
               prompt: trimmedPrompt,
               thumbUrl: trimmedThumb,
               thumbnailUrl: trimmedThumb,
@@ -1059,9 +1141,11 @@ export function PostsView({
               </thead>
               <tbody className="divide-y divide-[#1a1a20]">
                 {filteredPosts.map((post) => {
+                  const categoryNames = getPostCategoryNames(post);
+                  const categoryLabel = categoryNames.join(' · ');
                   const displayTitle =
                     post.title ||
-                    post.categoryName ||
+                    categoryLabel ||
                     (post.type === 'image' ? 'Image Post' : 'Video Post');
                   return (
                   <tr
@@ -1103,7 +1187,7 @@ export function PostsView({
                             )}
                             <span className="max-w-[230px] truncate">
                               {post.type === 'image' && !post.title
-                                ? (post.categoryName || 'Image Post')
+                                ? (categoryLabel || 'Image Post')
                                 : (post.description || post.prompt || post.step1Prompt)}
                             </span>
                           </div>
@@ -1111,7 +1195,20 @@ export function PostsView({
                       </div>
                     </td>
                     <td className="px-3 py-3.5 text-xs text-zinc-300">
-                      {post.categoryName || '—'}
+                      {categoryNames.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {categoryNames.map((name) => (
+                            <span
+                              key={name}
+                              className="rounded border border-[#272730] bg-[#16161b] px-2 py-0.5 text-[11px] text-zinc-200"
+                            >
+                              {name}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     {mediaMode === 'video' && (
                       <td className="px-3 py-3.5 text-xs text-zinc-300">
@@ -1209,9 +1306,11 @@ export function PostsView({
           }`}
         >
           {filteredPosts.map((post) => {
+            const categoryNames = getPostCategoryNames(post);
+            const categoryLabel = categoryNames.join(' · ');
             const displayTitle =
               post.title ||
-              post.categoryName ||
+              categoryLabel ||
               (post.type === 'image' ? 'Image Post' : 'Video Post');
             return (
             <article
@@ -1243,8 +1342,19 @@ export function PostsView({
                 </div>
               </div>
               <div className="flex flex-1 flex-col p-4">
-                <div className="text-xs text-zinc-500">
-                  {post.categoryName || 'Uncategorized'}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
+                  {categoryNames.length > 0 ? (
+                    categoryNames.map((name) => (
+                      <span
+                        key={name}
+                        className="rounded border border-[#262630] bg-[#16161c] px-1.5 py-0.5 text-[11px] text-zinc-300"
+                      >
+                        {name}
+                      </span>
+                    ))
+                  ) : (
+                    <span>Uncategorized</span>
+                  )}
                 </div>
                 {mediaMode === 'video' || post.title ? (
                   <div className="mt-1 flex items-center gap-2">
@@ -1391,45 +1501,71 @@ export function PostsView({
 
                 {mediaMode === 'video' ? (
                   <>
-                    {/* Row 1: Title + Category */}
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
-                        <FieldLabel htmlFor="video-title" required>
-                          Title
-                        </FieldLabel>
-                        <input
-                          id="video-title"
-                          type="text"
-                          value={formState.title}
-                          onChange={(e) =>
-                            setFormState((p) => ({
-                              ...p,
-                              title: e.target.value,
-                              step1Title: e.target.value,
-                            }))
-                          }
-                          placeholder="e.g. Viral 3D Cartoon Story"
-                          className={inputClassName}
-                        />
-                      </div>
+                    {/* Video Title + Multi-Category Buttons (up to 2) */}
+                    <div>
+                      <FieldLabel htmlFor="video-title" required>
+                        Title
+                      </FieldLabel>
+                      <input
+                        id="video-title"
+                        type="text"
+                        value={formState.title}
+                        onChange={(e) =>
+                          setFormState((p) => ({
+                            ...p,
+                            title: e.target.value,
+                            step1Title: e.target.value,
+                          }))
+                        }
+                        placeholder="e.g. Viral 3D Cartoon Story"
+                        className={inputClassName}
+                      />
+                    </div>
 
-                      <div>
-                        <FieldLabel htmlFor="video-category" required>
-                          Category
-                        </FieldLabel>
-                        <select
-                          id="video-category"
-                          value={formState.categoryId}
-                          onChange={(e) => handleCategoryChange(e.target.value)}
-                          className={inputClassName}
-                        >
-                          {selectableCategories.map((cat) => (
-                            <option key={cat.id} value={cat.id}>
-                              {cat.name}
-                            </option>
-                          ))}
-                        </select>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <FieldLabel required>Categories</FieldLabel>
+                        <span className="rounded bg-[#1a1a22] px-2 py-0.5 font-mono text-[11px] text-[#ffab52]">
+                          {selectedCategoryIds.length} / 2 selected
+                        </span>
                       </div>
+                      {selectableCategories.length === 0 ? (
+                        <div className="rounded-lg border border-dashed border-[#2c2c35] bg-[#0e0e12] px-3 py-2.5 text-xs text-zinc-500">
+                          No categories created yet. Add categories in the Categories tab first.
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {selectableCategories.map((cat) => {
+                            const selected = selectedCategoryIds.includes(cat.id);
+                            return (
+                              <button
+                                key={cat.id}
+                                type="button"
+                                onClick={() => handleToggleCategory(cat.id)}
+                                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-all ${
+                                  selected
+                                    ? 'orange-gradient border-[#ff9a24] text-white shadow-sm shadow-[#ff4d00]/25'
+                                    : 'border-[#272730] bg-[#141418] text-zinc-300 hover:border-[#3c3c49] hover:text-white'
+                                }`}
+                              >
+                                <span
+                                  className="h-2 w-2 rounded-full"
+                                  style={{
+                                    backgroundColor: selected
+                                      ? '#ffffff'
+                                      : cat.colorHex || '#FF7A18',
+                                  }}
+                                />
+                                <span>{cat.name}</span>
+                                {selected && <Check className="h-3.5 w-3.5" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <p className="text-[11px] text-zinc-500">
+                        Select 1 or 2 categories — clicking a selected category deselects it.
+                      </p>
                     </div>
 
                     {/* Description */}
@@ -1724,22 +1860,50 @@ export function PostsView({
                 ) : (
                   <>
                     {/* Image Post exact fields (no title or editable tool link) */}
-                    <div>
-                      <FieldLabel htmlFor="image-category" required>
-                        Category
-                      </FieldLabel>
-                      <select
-                        id="image-category"
-                        value={formState.categoryId}
-                        onChange={(e) => handleCategoryChange(e.target.value)}
-                        className={inputClassName}
-                      >
-                        {selectableCategories.map((cat) => (
-                          <option key={cat.id} value={cat.id}>
-                            {cat.name}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <FieldLabel required>Categories</FieldLabel>
+                        <span className="rounded bg-[#1a1a22] px-2 py-0.5 font-mono text-[11px] text-[#ffab52]">
+                          {selectedCategoryIds.length} / 2 selected
+                        </span>
+                      </div>
+                      {selectableCategories.length === 0 ? (
+                        <div className="rounded-lg border border-dashed border-[#2c2c35] bg-[#0e0e12] px-3 py-2.5 text-xs text-zinc-500">
+                          No categories created yet. Add categories in the Categories tab first.
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {selectableCategories.map((cat) => {
+                            const selected = selectedCategoryIds.includes(cat.id);
+                            return (
+                              <button
+                                key={cat.id}
+                                type="button"
+                                onClick={() => handleToggleCategory(cat.id)}
+                                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-all ${
+                                  selected
+                                    ? 'orange-gradient border-[#ff9a24] text-white shadow-sm shadow-[#ff4d00]/25'
+                                    : 'border-[#272730] bg-[#141418] text-zinc-300 hover:border-[#3c3c49] hover:text-white'
+                                }`}
+                              >
+                                <span
+                                  className="h-2 w-2 rounded-full"
+                                  style={{
+                                    backgroundColor: selected
+                                      ? '#ffffff'
+                                      : cat.colorHex || '#FF7A18',
+                                  }}
+                                />
+                                <span>{cat.name}</span>
+                                {selected && <Check className="h-3.5 w-3.5" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <p className="text-[11px] text-zinc-500">
+                        Select 1 or 2 categories — clicking a selected category deselects it.
+                      </p>
                     </div>
 
                     <div>

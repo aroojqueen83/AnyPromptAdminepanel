@@ -10,13 +10,20 @@ import {
   Zap,
   AlertCircle,
   HardDrive,
+  CheckCircle2,
+  RefreshCw,
 } from 'lucide-react';
 import type {
   AutoNotifySettings,
   NotificationItem,
   PostItem,
 } from '../types';
+import type { NotificationDeliveryReport } from '../App';
 import type { DriveMediaFile } from '../services/driveService';
+import {
+  FCM_ANDROID_CHANNEL_ID,
+  FCM_TOPIC,
+} from '../services/fcmService';
 import { compressImageUnder100KB } from '../utils/imageCompression';
 import {
   DEFAULT_AUTO_NOTIFY_SETTINGS,
@@ -55,8 +62,13 @@ export function NotificationsView({
   onSendNotification,
   onDeleteNotification,
   driveConnected,
+  driveUserEmail,
   driveFolderName,
   driveSigningIn,
+  lastPushDelivery,
+  retryingPush,
+  onRetryPush,
+  onDismissPushStatus,
   onDriveSignIn,
   onUploadMediaToDrive,
 }: {
@@ -69,8 +81,13 @@ export function NotificationsView({
   onSendNotification: (item: NotificationItem) => Promise<void>;
   onDeleteNotification: (item: NotificationItem) => Promise<void>;
   driveConnected: boolean;
+  driveUserEmail: string;
   driveFolderName: string;
   driveSigningIn: boolean;
+  lastPushDelivery: NotificationDeliveryReport | null;
+  retryingPush: boolean;
+  onRetryPush: (item: NotificationItem) => Promise<void>;
+  onDismissPushStatus: () => void;
   onDriveSignIn: () => Promise<unknown>;
   onUploadMediaToDrive: (
     blob: Blob,
@@ -202,6 +219,11 @@ export function NotificationsView({
         source: 'manual',
         targetScreen: activeLinkedPost ? 'post' : 'home',
         targetId: activeLinkedPost ? activeLinkedPost.id : '',
+        postType: activeLinkedPost
+          ? activeLinkedPost.type === 'video'
+            ? 'video'
+            : 'image'
+          : '',
         actionUrl: '',
         priority: 'normal',
         isScheduled: false,
@@ -330,14 +352,118 @@ export function NotificationsView({
         onSubmit={handleSubmit}
         className="space-y-4 rounded-xl border border-[#222229] bg-[#111114] p-6"
       >
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-white">
-            Send a notification
-          </h2>
-          <span className="rounded bg-[#1a1a22] px-2 py-0.5 font-mono text-[11px] text-zinc-400">
-            source: manual
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-white">
+              Send a notification
+            </h2>
+            <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
+              FCM topic: {FCM_TOPIC} · channel: {FCM_ANDROID_CHANNEL_ID}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {driveConnected ? (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Push ready{driveUserEmail ? ` (${driveUserEmail})` : ''}
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={driveSigningIn}
+                onClick={onDriveSignIn}
+                className="orange-gradient orange-gradient-hover inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-60"
+              >
+                <HardDrive className="h-3 w-3" />
+                <span>
+                  {driveSigningIn
+                    ? 'Connecting...'
+                    : 'Continue with Google (for Push)'}
+                </span>
+              </button>
+            )}
+            <span className="rounded bg-[#1a1a22] px-2 py-0.5 font-mono text-[11px] text-zinc-400">
+              source: manual
+            </span>
+          </div>
         </div>
+
+        {lastPushDelivery && (
+          <div
+            className={`rounded-xl border px-4 py-3 text-xs ${
+              lastPushDelivery.pushState === 'sent'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                : 'border-amber-500/35 bg-amber-500/10 text-amber-100'
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-2 font-semibold text-white">
+                  {lastPushDelivery.pushState === 'sent' ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  ) : (
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+                  )}
+                  <span className="truncate">
+                    {lastPushDelivery.notification.title}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+                  <span className="text-emerald-300">
+                    {lastPushDelivery.firestoreSaved
+                      ? 'Saved to app tab ✓'
+                      : 'Saved locally ✓'}
+                  </span>
+                  <span
+                    className={
+                      lastPushDelivery.pushState === 'sent'
+                        ? 'text-emerald-300'
+                        : 'text-amber-300'
+                    }
+                  >
+                    {lastPushDelivery.pushState === 'sent'
+                      ? 'Push sent to closed phones ✓'
+                      : `Push failed: ${lastPushDelivery.pushMessage}`}
+                  </span>
+                </div>
+                {lastPushDelivery.messageId && (
+                  <div className="truncate font-mono text-[10px] text-emerald-300/80">
+                    FCM ID: {lastPushDelivery.messageId}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                {lastPushDelivery.pushState === 'failed' && (
+                  <button
+                    type="button"
+                    disabled={retryingPush || driveSigningIn}
+                    onClick={() => onRetryPush(lastPushDelivery.notification)}
+                    className="orange-gradient orange-gradient-hover inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium text-white disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${retryingPush ? 'animate-spin' : ''}`}
+                    />
+                    <span>
+                      {retryingPush
+                        ? 'Retrying...'
+                        : driveConnected
+                          ? 'Retry Push'
+                          : 'Continue with Google & Retry'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onDismissPushStatus}
+                  className="rounded-md border border-white/15 px-2 py-1 text-[11px] text-zinc-300 hover:bg-white/10"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="rounded-lg border border-red-500/35 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
@@ -684,6 +810,19 @@ export function NotificationsView({
                       <span className="rounded bg-[#ff7a18]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#ffab52]">
                         {item.status}
                       </span>
+                      {item.fcmStatus === 'sent' && (
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300">
+                          FCM Push ✓
+                        </span>
+                      )}
+                      {item.fcmStatus === 'failed' && (
+                        <span
+                          title={item.fcmError || 'FCM push failed'}
+                          className="rounded bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-red-300"
+                        >
+                          FCM Failed
+                        </span>
+                      )}
                       {item.targetId && (
                         <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
                           prompt: {item.targetId}
@@ -695,6 +834,11 @@ export function NotificationsView({
                         {item.body}
                       </p>
                     )}
+                    {item.fcmStatus === 'failed' && item.fcmError && (
+                      <p className="text-[11px] text-amber-300/90">
+                        Push error: {item.fcmError}
+                      </p>
+                    )}
                     <div className="font-mono text-[11px] text-zinc-500">
                       {formatDateTime(item.sentAt || item.createdAt)} · type:{' '}
                       {item.notificationType}
@@ -702,7 +846,20 @@ export function NotificationsView({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center justify-end">
+                <div className="flex shrink-0 items-center justify-end gap-1.5">
+                  {item.fcmStatus === 'failed' && (
+                    <button
+                      type="button"
+                      disabled={retryingPush || driveSigningIn}
+                      onClick={() => onRetryPush(item)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#ff7a18]/40 bg-[#ff7a18]/15 px-2.5 py-1.5 text-[11px] font-medium text-[#ffb14d] transition-colors hover:bg-[#ff7a18]/25 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${retryingPush ? 'animate-spin' : ''}`}
+                      />
+                      <span>Retry Push</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setDeleteTarget(item)}

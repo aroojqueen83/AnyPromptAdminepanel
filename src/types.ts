@@ -41,6 +41,8 @@ export interface PostItem {
   prompt: string;
   categoryId: string;
   categoryName: string;
+  categoryIds?: string[];
+  categoryNames?: string[];
   tool: PromptTool;
   aiToolType: AiToolType;
   toolName: string;
@@ -167,6 +169,10 @@ export interface NotificationItem {
   createdAt: string;
   sentAt: string;
   status: 'pending' | 'queued' | 'scheduled' | 'sent';
+  postType?: string;
+  fcmStatus?: 'sent' | 'failed';
+  fcmMessageId?: string;
+  fcmError?: string;
 }
 
 export interface AutoNotifyRecentPost {

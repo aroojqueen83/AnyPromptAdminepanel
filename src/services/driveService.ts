@@ -23,6 +23,15 @@ export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
 ];
 
+export const GOOGLE_MESSAGING_SCOPES = [
+  'https://www.googleapis.com/auth/firebase.messaging',
+];
+
+export const GOOGLE_AUTH_SCOPES = [
+  ...GOOGLE_DRIVE_SCOPES,
+  ...GOOGLE_MESSAGING_SCOPES,
+];
+
 const DRIVE_AUTH_APP_NAME = 'anyprompt-drive-auth';
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -56,13 +65,23 @@ function getDriveAuth(): Auth {
   return driveAuthInstance;
 }
 
-function createDriveProvider(loginHintEmail?: string): GoogleAuthProvider {
+function createDriveProvider(
+  loginHintEmail?: string,
+  forceConsent = false
+): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
-  for (const scope of GOOGLE_DRIVE_SCOPES) {
+  for (const scope of GOOGLE_AUTH_SCOPES) {
     provider.addScope(scope);
   }
+  const params: Record<string, string> = {};
   if (loginHintEmail) {
-    provider.setCustomParameters({ login_hint: loginHintEmail });
+    params.login_hint = loginHintEmail;
+  }
+  if (forceConsent) {
+    params.prompt = 'consent';
+  }
+  if (Object.keys(params).length > 0) {
+    provider.setCustomParameters(params);
   }
   return provider;
 }
@@ -93,14 +112,15 @@ export function initDriveAuth(
 }
 
 export async function signInToGoogleDrive(
-  loginHintEmail?: string
+  loginHintEmail?: string,
+  forceConsent = false
 ): Promise<{
   user: User;
   accessToken: string;
 }> {
   const auth = getDriveAuth();
   const hint = loginHintEmail || auth.currentUser?.email || undefined;
-  const provider = createDriveProvider(hint);
+  const provider = createDriveProvider(hint, forceConsent);
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);

@@ -187,14 +187,41 @@ function normalizePost(raw: Partial<PostItem>, index = 0): PostItem {
   const resolvedStep1Tool = raw.step1Tool ?? 'gemini';
   const resolvedStep2Tool = raw.step2Tool ?? 'flow';
 
+  const rawCatIds = Array.isArray(raw.categoryIds)
+    ? raw.categoryIds.map((id) => String(id).trim()).filter(Boolean)
+    : [];
+  const normalizedCatIds = Array.from(
+    new Set(
+      rawCatIds.length > 0
+        ? rawCatIds
+        : raw.categoryId
+          ? [String(raw.categoryId).trim()]
+          : []
+    )
+  ).slice(0, 2);
+  const rawCatNames = Array.isArray(raw.categoryNames)
+    ? raw.categoryNames.map((n) => String(n).trim()).filter(Boolean)
+    : [];
+  const normalizedCatNames = Array.from(
+    new Set(
+      rawCatNames.length > 0
+        ? rawCatNames
+        : raw.categoryName
+          ? [String(raw.categoryName).trim()]
+          : []
+    )
+  ).slice(0, 2);
+
   return {
     id: raw.id || `post-${Date.now()}-${index}`,
     type: normalizedType,
     title: raw.title ?? '',
     description: raw.description ?? '',
     prompt: raw.prompt ?? '',
-    categoryId: raw.categoryId ?? '',
-    categoryName: raw.categoryName ?? '',
+    categoryId: raw.categoryId || normalizedCatIds[0] || '',
+    categoryName: raw.categoryName || normalizedCatNames[0] || '',
+    categoryIds: normalizedCatIds,
+    categoryNames: normalizedCatNames,
     tool: resolvedTool,
     aiToolType: derivedAiTool,
     toolName:
@@ -371,6 +398,13 @@ function normalizeNotification(
       raw.status === 'pending'
         ? raw.status
         : 'queued',
+    postType: raw.postType ? String(raw.postType) : '',
+    fcmStatus:
+      raw.fcmStatus === 'sent' || raw.fcmStatus === 'failed'
+        ? raw.fcmStatus
+        : undefined,
+    fcmMessageId: raw.fcmMessageId ? String(raw.fcmMessageId) : undefined,
+    fcmError: raw.fcmError ? String(raw.fcmError) : undefined,
   };
 }
 
@@ -390,6 +424,7 @@ function buildNotificationFirestorePayload(notification: NotificationItem) {
     scheduledAt: notification.scheduledAt,
     isActive: notification.isActive,
     status: notification.status,
+    ...(notification.postType ? { postType: notification.postType } : {}),
     createdAt: serverTimestamp(),
     sentAt: serverTimestamp(),
   };
@@ -941,8 +976,36 @@ export async function savePostRecord(
   const thumb = post.thumbUrl || post.thumbnailUrl || post.imageUrl || '';
   const refThumb =
     post.referenceVideoThumbnail || post.referenceThumbnailUrl || '';
+  const cleanCatIds = Array.from(
+    new Set(
+      (post.categoryIds && post.categoryIds.length > 0
+        ? post.categoryIds
+        : post.categoryId
+          ? [post.categoryId]
+          : []
+      )
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 2);
+  const cleanCatNames = Array.from(
+    new Set(
+      (post.categoryNames && post.categoryNames.length > 0
+        ? post.categoryNames
+        : post.categoryName
+          ? [post.categoryName]
+          : []
+      )
+        .map((name) => name.trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 2);
   const enriched: PostItem = {
     ...post,
+    categoryId: cleanCatIds[0] || post.categoryId || '',
+    categoryName: cleanCatNames[0] || post.categoryName || '',
+    categoryIds: cleanCatIds,
+    categoryNames: cleanCatNames,
     thumbUrl: thumb,
     thumbnailUrl: post.thumbnailUrl || thumb,
     imageUrl: post.type === 'image' ? post.imageUrl || thumb : post.imageUrl,
@@ -1283,6 +1346,35 @@ export async function createNotificationRecord(
   return next;
 }
 
+export async function updateNotificationFcmResult(
+  id: string,
+  result: {
+    fcmStatus: 'sent' | 'failed';
+    fcmMessageId?: string;
+    fcmError?: string;
+  },
+  allNotifications: NotificationItem[],
+  useFirestore: boolean
+): Promise<NotificationItem[]> {
+  const fcmUpdate = {
+    fcmStatus: result.fcmStatus,
+    fcmMessageId: result.fcmMessageId ?? '',
+    fcmError: result.fcmError ?? '',
+  };
+
+  if (useFirestore && firestoreInstance) {
+    await setDoc(doc(firestoreInstance, 'notifications', id), fcmUpdate, {
+      merge: true,
+    });
+  }
+
+  const next = allNotifications.map((n) =>
+    n.id === id ? { ...n, ...fcmUpdate } : n
+  );
+  if (!useFirestore) writeJson(STORAGE_KEYS.notifications, next);
+  return next;
+}
+
 export async function deleteNotificationRecord(
   id: string,
   allNotifications: NotificationItem[],
@@ -1325,6 +1417,7 @@ export interface AutoNotifyTriggerResult {
   settings: AutoNotifySettings;
   notifications: NotificationItem[];
   outcome: 'disabled' | 'incremented' | 'sent';
+  createdNotification?: NotificationItem;
 }
 
 export async function triggerAutoNotificationOnNewPost(
@@ -1379,6 +1472,7 @@ export async function triggerAutoNotificationOnNewPost(
       latest.autoNotifyBodyTemplate ||
       DEFAULT_AUTO_NOTIFY_SETTINGS.autoNotifyBodyTemplate;
 
+    const resolvedPostType = post.type === 'video' ? 'video' : 'image';
     const nowIso = new Date().toISOString();
     const autoNotif: NotificationItem = {
       id: `notif-auto-${Date.now()}`,
@@ -1395,6 +1489,7 @@ export async function triggerAutoNotificationOnNewPost(
       source: 'auto',
       targetScreen: 'post',
       targetId: post.id,
+      postType: resolvedPostType,
       actionUrl: '',
       priority: 'high',
       isScheduled: false,
@@ -1440,6 +1535,7 @@ export async function triggerAutoNotificationOnNewPost(
       settings: nextSettings,
       notifications: updatedNotifications,
       outcome: 'sent',
+      createdNotification: autoNotif,
     };
   }
 
@@ -1501,6 +1597,7 @@ export async function sendAutoNotificationNow(
 ): Promise<{
   settings: AutoNotifySettings;
   notifications: NotificationItem[];
+  createdNotification: NotificationItem;
 }> {
   const clean = normalizeAutoNotifySettings(currentSettings);
   const storedBatch = clean.recentAutoPosts ?? [];
@@ -1529,6 +1626,12 @@ export async function sendAutoNotificationNow(
   const latestSnippet = latestPost?.promptSnippet || '';
   const latestImage = latestPost?.imageUrl || '';
   const latestId = latestPost?.id || '';
+  const matchedPost = posts.find((p) => p.id === latestId);
+  const resolvedPostType = matchedPost
+    ? matchedPost.type === 'video'
+      ? 'video'
+      : 'image'
+    : '';
 
   const titleTemplate =
     clean.autoNotifyTitleTemplate ||
@@ -1553,6 +1656,7 @@ export async function sendAutoNotificationNow(
     source: 'auto',
     targetScreen: latestId ? 'post' : 'home',
     targetId: latestId,
+    postType: resolvedPostType,
     actionUrl: '',
     priority: 'high',
     isScheduled: false,
@@ -1597,5 +1701,6 @@ export async function sendAutoNotificationNow(
   return {
     settings: nextSettings,
     notifications: updatedNotifications,
+    createdNotification: autoNotif,
   };
 }

@@ -250,7 +250,9 @@ export function DashboardView({
                         </div>
                       </td>
                       <td className="px-3 py-3 text-xs text-zinc-300">
-                        {post.categoryName || '—'}
+                        {(post.categoryNames && post.categoryNames.length > 0
+                          ? post.categoryNames.join(' · ')
+                          : post.categoryName) || '—'}
                       </td>
                       <td className="px-3 py-3 text-xs text-zinc-300">
                         {post.tool}

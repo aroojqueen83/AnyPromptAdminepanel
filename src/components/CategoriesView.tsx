@@ -136,7 +136,11 @@ export function CategoriesView({
   };
 
   const countPostsForCategory = (catId: string) =>
-    posts.filter((p) => p.categoryId === catId).length;
+    posts.filter(
+      (p) =>
+        p.categoryId === catId ||
+        (Array.isArray(p.categoryIds) && p.categoryIds.includes(catId))
+    ).length;
 
   const renderCategorySection = (
     title: string,
