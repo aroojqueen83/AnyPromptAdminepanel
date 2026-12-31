@@ -2,6 +2,7 @@ import {
   LayoutDashboard,
   Film,
   Image as ImageIcon,
+  Star,
   FolderKanban,
   Megaphone,
   ListOrdered,
@@ -24,6 +25,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'video-posts', label: 'Video Posts', icon: Film },
   { id: 'image-posts', label: 'Image Posts', icon: ImageIcon },
+  { id: 'featured-posts', label: 'Featured Posts', icon: Star },
   { id: 'categories', label: 'Categories', icon: FolderKanban },
   { id: 'ads', label: 'Ads', icon: Megaphone },
   { id: 'pagination', label: 'Pagination', icon: ListOrdered },
@@ -40,6 +42,7 @@ export function Sidebar({
   onCloseMobile,
   videoPostCount,
   imagePostCount,
+  featuredPostCount,
   categoryCount,
   mode,
   projectId,
@@ -51,6 +54,7 @@ export function Sidebar({
   onCloseMobile: () => void;
   videoPostCount: number;
   imagePostCount: number;
+  featuredPostCount: number;
   categoryCount: number;
   mode: ConnectionMode;
   projectId: string;
@@ -89,9 +93,11 @@ export function Sidebar({
               ? videoPostCount
               : item.id === 'image-posts'
                 ? imagePostCount
-                : item.id === 'categories'
-                  ? categoryCount
-                  : null;
+                : item.id === 'featured-posts'
+                  ? featuredPostCount
+                  : item.id === 'categories'
+                    ? categoryCount
+                    : null;
 
           return (
             <button

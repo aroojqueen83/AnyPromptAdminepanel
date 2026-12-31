@@ -39,11 +39,12 @@ import {
   resetAutoNotifyCounterRecord,
   saveAdsSettingsRecord,
   saveAppLinksAndPolicyRecord,
-  saveAppSettingsRecord,
   saveAppUpdateSettingsRecord,
   saveAutoNotifySettingsRecord,
+  saveBrandingAndAttributionRecord,
   saveCategoryRecord,
   saveDriveStorageSettingsRecord,
+  saveFeaturedPostsBatch,
   saveFirebaseConfigToStorage,
   savePaginationSettingsRecord,
   savePostRecord,
@@ -53,10 +54,13 @@ import {
   subscribeToAppSettings,
   subscribeToAppUpdateSettings,
   subscribeToDriveStorageSettings,
+  subscribeToStudioInfo,
   testFirestoreConnection,
   triggerAutoNotificationOnNewPost,
   updateNotificationFcmResult,
   type AppLinksAndPolicyInput,
+  type BrandingAndAttributionInput,
+  type FeaturedPostUpdate,
 } from './services/dataService';
 import {
   DriveAuthError,
@@ -84,6 +88,7 @@ import { TopBar } from './components/TopBar';
 import { ToastContainer } from './components/ToastContainer';
 import { DashboardView } from './components/DashboardView';
 import { PostsView } from './components/PostsView';
+import { FeaturedPostsView } from './components/FeaturedPostsView';
 import { CategoriesView } from './components/CategoriesView';
 import { AdsView } from './components/AdsView';
 import { PaginationView } from './components/PaginationView';
@@ -293,6 +298,9 @@ export default function App() {
     const unsubscribeApp = subscribeToAppSettings((nextApp) => {
       setAppSettings(nextApp);
     });
+    const unsubscribeStudio = subscribeToStudioInfo((nextStudio) => {
+      setStudio(nextStudio);
+    });
     const unsubscribeStorage = subscribeToDriveStorageSettings(
       (nextStorage) => {
         setDriveStorage(nextStorage);
@@ -301,6 +309,7 @@ export default function App() {
     return () => {
       unsubscribeUpdate();
       unsubscribeApp();
+      unsubscribeStudio();
       unsubscribeStorage();
     };
   }, [useFirestore, loading]);
@@ -337,7 +346,28 @@ export default function App() {
       preAuthResult = await requestPushAuthToken(true);
     }
 
-    const next = await savePostRecord(post, posts, useFirestore);
+    let postToSave = post;
+    if (
+      post.isFeatured &&
+      (post.featuredOrder === undefined || !Number.isFinite(post.featuredOrder))
+    ) {
+      const maxFeaturedOrder = posts
+        .filter((p) => p.isFeatured && p.id !== post.id)
+        .reduce(
+          (max, p) =>
+            p.featuredOrder !== undefined && Number.isFinite(p.featuredOrder)
+              ? Math.max(max, p.featuredOrder)
+              : max,
+          0
+        );
+      postToSave = { ...post, featuredOrder: maxFeaturedOrder + 1 };
+    } else if (!post.isFeatured && post.featuredOrder !== undefined) {
+      const copy = { ...post };
+      delete copy.featuredOrder;
+      postToSave = copy;
+    }
+
+    const next = await savePostRecord(postToSave, posts, useFirestore);
     setPosts(next);
     pushToast(isNew ? 'Post created' : 'Post updated', 'success');
 
@@ -395,6 +425,25 @@ export default function App() {
         err instanceof Error ? err.message : 'Failed to delete post',
         'error'
       );
+    }
+  };
+
+  const handleSaveFeaturedChanges = async (
+    updates: FeaturedPostUpdate[],
+    successMessage: string
+  ) => {
+    try {
+      const next = await saveFeaturedPostsBatch(updates, posts, useFirestore);
+      setPosts(next);
+      pushToast(successMessage, 'success');
+    } catch (err) {
+      pushToast(
+        err instanceof Error
+          ? err.message
+          : 'Failed to update featured posts',
+        'error'
+      );
+      throw err;
     }
   };
 
@@ -480,14 +529,27 @@ export default function App() {
     }
   };
 
-  const handleSaveAppSettings = async (nextSettings: AppSettings) => {
+  const handleSaveBranding = async (input: BrandingAndAttributionInput) => {
     try {
-      const saved = await saveAppSettingsRecord(nextSettings, useFirestore);
-      setAppSettings(saved);
-      pushToast('App settings saved', 'success');
+      const saved = await saveBrandingAndAttributionRecord(
+        input,
+        appSettings,
+        studio,
+        useFirestore
+      );
+      setAppSettings(saved.appSettings);
+      setStudio(saved.studio);
+      pushToast(
+        useFirestore
+          ? 'Branding & splash screen saved to Firestore'
+          : 'Branding & splash screen saved locally',
+        'success'
+      );
     } catch (err) {
       pushToast(
-        err instanceof Error ? err.message : 'Failed to save app settings',
+        err instanceof Error
+          ? err.message
+          : 'Failed to save branding & splash settings',
         'error'
       );
     }
@@ -1078,6 +1140,7 @@ export default function App() {
   const imagePostCount = posts.filter(
     (p) => p.type === 'image' || p.type === 'photo'
   ).length;
+  const featuredPostCount = posts.filter((p) => p.isFeatured).length;
 
   return (
     <div className="flex min-h-screen flex-col bg-[#09090b] text-zinc-100">
@@ -1097,6 +1160,7 @@ export default function App() {
           onCloseMobile={() => setMobileMenuOpen(false)}
           videoPostCount={videoPostCount}
           imagePostCount={imagePostCount}
+          featuredPostCount={featuredPostCount}
           categoryCount={categories.length}
           mode={connectionMode}
           projectId={firebaseConfig.projectId}
@@ -1208,6 +1272,11 @@ export default function App() {
                 onOpenDriveSettings={() => setActiveNav('settings')}
                 onUploadMediaToDrive={handleUploadMediaToDrive}
               />
+            ) : activeNav === 'featured-posts' ? (
+              <FeaturedPostsView
+                posts={posts}
+                onSaveFeaturedChanges={handleSaveFeaturedChanges}
+              />
             ) : activeNav === 'categories' ? (
               <CategoriesView
                 categories={categories}
@@ -1253,6 +1322,7 @@ export default function App() {
             ) : activeNav === 'settings' ? (
               <SettingsView
                 settings={appSettings}
+                studio={studio}
                 updateSettings={appUpdate}
                 autoNotify={autoNotify}
                 driveStorage={driveStorage}
@@ -1262,7 +1332,7 @@ export default function App() {
                 driveSigningIn={driveSigningIn}
                 driveAuthNotice={driveAuthNotice}
                 posts={posts}
-                onSave={handleSaveAppSettings}
+                onSaveBranding={handleSaveBranding}
                 onSaveLinksAndPolicy={handleSaveLinksAndPolicy}
                 onSaveUpdateSettings={handleSaveAppUpdate}
                 onSaveAutoNotify={handleSaveAutoNotify}
@@ -1272,10 +1342,15 @@ export default function App() {
                 onDriveSignOut={handleDriveSignOut}
                 onDriveAuthExpired={handleDriveAuthExpired}
                 onSaveDriveStorage={handleSaveDriveStorage}
+                onOpenStudio={() => setActiveNav('studio')}
                 onToast={pushToast}
               />
             ) : activeNav === 'studio' ? (
-              <StudioInfoView studio={studio} onSave={handleSaveStudio} />
+              <StudioInfoView
+                studio={studio}
+                madeByText={appSettings.madeByText}
+                onSave={handleSaveStudio}
+              />
             ) : (
               <FirebaseSetupView
                 config={firebaseConfig}

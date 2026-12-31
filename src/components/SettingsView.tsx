@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowUpCircle,
+  ChevronRight,
   ExternalLink,
   RotateCcw,
   Save,
@@ -9,6 +10,7 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  UserCircle2,
   Zap,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -18,8 +20,12 @@ import type {
   AutoNotifySettings,
   DriveStorageSettings,
   PostItem,
+  StudioInfoSettings,
 } from '../types';
-import type { AppLinksAndPolicyInput } from '../services/dataService';
+import type {
+  AppLinksAndPolicyInput,
+  BrandingAndAttributionInput,
+} from '../services/dataService';
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_APP_UPDATE_SETTINGS,
@@ -27,17 +33,57 @@ import {
   formatAutoNotifyBodyWithBatch,
   formatAutoNotifyText,
 } from '../data/defaults';
+import { MediaThumb } from './MediaThumb';
 import { StorageSettingsCard } from './StorageSettingsCard';
 import {
   FieldLabel,
+  OrangeDiamondLogo,
   ToggleSwitch,
   formatDateTime,
   inputClassName,
   monoInputClassName,
 } from './ui';
 
+function SplashLogoPreview({
+  src,
+  alt,
+  className = 'h-12 w-12',
+}: {
+  src?: string;
+  alt: string;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || !src.trim() || failed) {
+    return (
+      <div
+        className={`flex shrink-0 items-center justify-center rounded-xl border border-[#2a2a33] bg-[#14141a] ${className}`}
+        aria-label={alt}
+      >
+        <OrangeDiamondLogo className="h-7 w-7" />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={`shrink-0 rounded-xl border border-[#2a2a33] bg-[#14141a] object-contain p-1 ${className}`}
+    />
+  );
+}
+
 export function SettingsView({
   settings,
+  studio,
   updateSettings,
   autoNotify,
   driveStorage,
@@ -47,7 +93,7 @@ export function SettingsView({
   driveSigningIn,
   driveAuthNotice,
   posts,
-  onSave,
+  onSaveBranding,
   onSaveLinksAndPolicy,
   onSaveUpdateSettings,
   onSaveAutoNotify,
@@ -57,9 +103,11 @@ export function SettingsView({
   onDriveSignOut,
   onDriveAuthExpired,
   onSaveDriveStorage,
+  onOpenStudio,
   onToast,
 }: {
   settings: AppSettings;
+  studio: StudioInfoSettings;
   updateSettings: AppUpdateSettings;
   autoNotify: AutoNotifySettings;
   driveStorage: DriveStorageSettings;
@@ -69,7 +117,7 @@ export function SettingsView({
   driveSigningIn: boolean;
   driveAuthNotice?: string;
   posts: PostItem[];
-  onSave: (next: AppSettings) => Promise<void>;
+  onSaveBranding: (input: BrandingAndAttributionInput) => Promise<void>;
   onSaveLinksAndPolicy: (input: AppLinksAndPolicyInput) => Promise<void>;
   onSaveUpdateSettings: (next: AppUpdateSettings) => Promise<void>;
   onSaveAutoNotify: (next: AutoNotifySettings) => Promise<void>;
@@ -79,13 +127,22 @@ export function SettingsView({
   onDriveSignOut: () => Promise<void>;
   onDriveAuthExpired: () => void;
   onSaveDriveStorage: (next: DriveStorageSettings) => Promise<void>;
+  onOpenStudio: () => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }) {
-  const [form, setForm] = useState<AppSettings>(settings);
+  const [brandingForm, setBrandingForm] =
+    useState<BrandingAndAttributionInput>(() => ({
+      appName: settings.appName,
+      splashLogoUrl: settings.splashLogoUrl,
+      splashTagline: settings.splashTagline,
+      madeByText: settings.madeByText,
+      creatorLogoUrl: studio.logoUrl,
+    }));
   const [saving, setSaving] = useState(false);
 
   const [policyForm, setPolicyForm] = useState<AppLinksAndPolicyInput>(() => ({
     privacyPolicy: { ...settings.privacyPolicy },
+    termsUrl: settings.terms.url,
     rateAppUrl: settings.rateAppUrl,
     shareAppText: settings.shareAppText,
     shareAppUrl: settings.shareAppUrl,
@@ -102,9 +159,25 @@ export function SettingsView({
   const [sendingAutoNow, setSendingAutoNow] = useState(false);
 
   useEffect(() => {
-    setForm(settings);
+    setBrandingForm({
+      appName: settings.appName,
+      splashLogoUrl: settings.splashLogoUrl,
+      splashTagline: settings.splashTagline,
+      madeByText: settings.madeByText,
+      creatorLogoUrl: studio.logoUrl,
+    });
+  }, [
+    settings.appName,
+    settings.splashLogoUrl,
+    settings.splashTagline,
+    settings.madeByText,
+    studio.logoUrl,
+  ]);
+
+  useEffect(() => {
     setPolicyForm({
       privacyPolicy: { ...settings.privacyPolicy },
+      termsUrl: settings.terms.url,
       rateAppUrl: settings.rateAppUrl,
       shareAppText: settings.shareAppText,
       shareAppUrl: settings.shareAppUrl,
@@ -119,22 +192,17 @@ export function SettingsView({
     setAutoForm(autoNotify);
   }, [autoNotify]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmitBranding = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const cleanedAppName =
-        form.appName.trim() || DEFAULT_APP_SETTINGS.appName;
-      const cleanedMadeBy =
-        form.madeByText.trim() || DEFAULT_APP_SETTINGS.madeByText;
-      await onSave({
-        ...settings,
-        appName: cleanedAppName,
-        madeByText: cleanedMadeBy,
-        terms: {
-          ...settings.terms,
-          url: form.terms.url.trim(),
-        },
+      await onSaveBranding({
+        appName: brandingForm.appName.trim() || DEFAULT_APP_SETTINGS.appName,
+        splashLogoUrl: brandingForm.splashLogoUrl.trim(),
+        splashTagline: brandingForm.splashTagline.trim(),
+        madeByText:
+          brandingForm.madeByText.trim() || DEFAULT_APP_SETTINGS.madeByText,
+        creatorLogoUrl: brandingForm.creatorLogoUrl.trim(),
       });
     } finally {
       setSaving(false);
@@ -155,6 +223,7 @@ export function SettingsView({
           lastUpdated: policyForm.privacyPolicy.lastUpdated.trim(),
           isActive: Boolean(policyForm.privacyPolicy.isActive),
         },
+        termsUrl: (policyForm.termsUrl ?? '').trim(),
         rateAppUrl: policyForm.rateAppUrl.trim(),
         shareAppText: policyForm.shareAppText.trim(),
         shareAppUrl: policyForm.shareAppUrl.trim(),
@@ -165,15 +234,13 @@ export function SettingsView({
   };
 
   const handleReset = () => {
-    setForm((prev) => ({
-      ...prev,
+    setBrandingForm({
       appName: DEFAULT_APP_SETTINGS.appName,
+      splashLogoUrl: DEFAULT_APP_SETTINGS.splashLogoUrl,
+      splashTagline: DEFAULT_APP_SETTINGS.splashTagline,
       madeByText: DEFAULT_APP_SETTINGS.madeByText,
-      terms: {
-        ...prev.terms,
-        url: DEFAULT_APP_SETTINGS.terms.url,
-      },
-    }));
+      creatorLogoUrl: studio.logoUrl,
+    });
   };
 
   const handleSaveUpdateClick = async () => {
@@ -348,75 +415,242 @@ export function SettingsView({
         onToast={onToast}
       />
 
-      {/* App Identity & Policy URLs (settings/app) */}
+      {/* Branding, Splash Screen & Creator Attribution (settings/app + settings/studio) */}
       <form
-        onSubmit={handleSubmit}
-        className="space-y-5 rounded-xl border border-[#222229] bg-[#111114] p-6"
+        onSubmit={handleSubmitBranding}
+        className="space-y-6 rounded-xl border border-[#222229] bg-[#111114] p-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-white">
-              App Name &amp; Legal Links
-            </h2>
+            <div className="flex items-center gap-2">
+              <UserCircle2 className="h-4 w-4 text-[#ff9a24]" />
+              <h2 className="text-sm font-semibold text-white">
+                Branding, Splash Screen &amp; Creator Attribution
+              </h2>
+            </div>
             <p className="mt-1 text-xs text-zinc-500">
-              Saved live to{' '}
-              <span className="font-mono text-zinc-400">settings/app</span>{' '}
-              (merge). Changing App Name updates the name displayed in the app.
+              Synced live to{' '}
+              <span className="font-mono text-zinc-400">settings/app</span> and{' '}
+              <span className="font-mono text-zinc-400">settings/studio</span>{' '}
+              (merge only — ads, policies, update &amp; other fields are
+              preserved).
             </p>
           </div>
-          <span className="rounded-md border border-[#24242d] bg-[#16161b] px-2.5 py-1 font-mono text-[11px] text-zinc-400">
-            settings/app
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-md border border-[#24242d] bg-[#16161b] px-2.5 py-1 font-mono text-[11px] text-zinc-400">
+              settings/app
+            </span>
+            <span className="rounded-md border border-[#24242d] bg-[#16161b] px-2.5 py-1 font-mono text-[11px] text-zinc-400">
+              settings/studio
+            </span>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div>
-            <FieldLabel htmlFor="app-name" required>
-              App Name (appName)
-            </FieldLabel>
-            <input
-              id="app-name"
-              type="text"
-              value={form.appName}
-              onChange={(e) =>
-                setForm((p) => ({ ...p, appName: e.target.value }))
-              }
-              placeholder="AnyPrompt"
-              className={inputClassName}
-            />
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Left: Editable fields */}
+          <div className="space-y-4 lg:col-span-7">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <FieldLabel
+                  htmlFor="branding-app-name"
+                  required
+                  hint="settings/app"
+                >
+                  App Name (appName)
+                </FieldLabel>
+                <input
+                  id="branding-app-name"
+                  type="text"
+                  value={brandingForm.appName}
+                  onChange={(e) =>
+                    setBrandingForm((p) => ({ ...p, appName: e.target.value }))
+                  }
+                  placeholder="AnyPrompt"
+                  className={inputClassName}
+                />
+              </div>
+
+              <div>
+                <FieldLabel
+                  htmlFor="branding-made-by"
+                  hint="Splash + Settings card"
+                >
+                  Made by Text (madeByText)
+                </FieldLabel>
+                <input
+                  id="branding-made-by"
+                  type="text"
+                  value={brandingForm.madeByText}
+                  onChange={(e) =>
+                    setBrandingForm((p) => ({
+                      ...p,
+                      madeByText: e.target.value,
+                    }))
+                  }
+                  placeholder="Made by Arslan Aziz"
+                  className={inputClassName}
+                />
+              </div>
+            </div>
+
+            <div>
+              <FieldLabel
+                htmlFor="branding-splash-tagline"
+                hint="settings/app · below app name"
+              >
+                Splash Tagline (splashTagline)
+              </FieldLabel>
+              <input
+                id="branding-splash-tagline"
+                type="text"
+                value={brandingForm.splashTagline}
+                onChange={(e) =>
+                  setBrandingForm((p) => ({
+                    ...p,
+                    splashTagline: e.target.value,
+                  }))
+                }
+                placeholder="Curated AI Video & Image Prompts"
+                className={inputClassName}
+              />
+            </div>
+
+            <div>
+              <FieldLabel
+                htmlFor="branding-splash-logo"
+                hint="optional · empty = default diamond mark"
+              >
+                Splash Center Logo URL (splashLogoUrl)
+              </FieldLabel>
+              <div className="flex items-center gap-3">
+                <input
+                  id="branding-splash-logo"
+                  type="url"
+                  value={brandingForm.splashLogoUrl}
+                  onChange={(e) =>
+                    setBrandingForm((p) => ({
+                      ...p,
+                      splashLogoUrl: e.target.value,
+                    }))
+                  }
+                  placeholder="https://.../splash-logo.png"
+                  className={monoInputClassName}
+                />
+                <SplashLogoPreview
+                  src={brandingForm.splashLogoUrl}
+                  alt="Splash logo preview"
+                  className="h-10 w-10"
+                />
+              </div>
+            </div>
+
+            <div>
+              <FieldLabel
+                htmlFor="branding-creator-logo"
+                hint="settings/studio.logoUrl · Studio + Made-by row"
+              >
+                Creator Avatar / Logo URL (logoUrl)
+              </FieldLabel>
+              <div className="flex items-center gap-3">
+                <input
+                  id="branding-creator-logo"
+                  type="url"
+                  value={brandingForm.creatorLogoUrl}
+                  onChange={(e) =>
+                    setBrandingForm((p) => ({
+                      ...p,
+                      creatorLogoUrl: e.target.value,
+                    }))
+                  }
+                  placeholder="https://.../creator-avatar.png"
+                  className={monoInputClassName}
+                />
+                <MediaThumb
+                  src={brandingForm.creatorLogoUrl}
+                  alt="Creator avatar preview"
+                  type="image"
+                  className="h-10 w-10"
+                />
+              </div>
+              <p className="mt-1.5 text-[11px] text-zinc-500">
+                Updates both the Studio/Creator hero card and the outside
+                Settings &ldquo;Made by&rdquo; icon box automatically.{' '}
+                <button
+                  type="button"
+                  onClick={onOpenStudio}
+                  className="font-medium text-[#ff9a24] hover:underline"
+                >
+                  Open full Studio Info editor
+                </button>
+              </p>
+            </div>
           </div>
 
-          <div>
-            <FieldLabel htmlFor="made-by-text">
-              Made by text (madeByText)
-            </FieldLabel>
-            <input
-              id="made-by-text"
-              type="text"
-              value={form.madeByText}
-              onChange={(e) =>
-                setForm((p) => ({ ...p, madeByText: e.target.value }))
-              }
-              placeholder="Made by Arslan Aziz"
-              className={inputClassName}
-            />
-          </div>
+          {/* Right: Live Previews */}
+          <div className="flex flex-col gap-4 lg:col-span-5">
+            {/* Splash Screen Preview */}
+            <div className="flex flex-1 flex-col justify-between rounded-xl border border-[#24242d] bg-[#0b0b0e] p-4">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span className="font-medium">Splash Screen Preview</span>
+                <span className="font-mono text-[10px] text-zinc-500">
+                  settings/app
+                </span>
+              </div>
 
-          <div className="md:col-span-2">
-            <FieldLabel htmlFor="terms-url">Terms URL</FieldLabel>
-            <input
-              id="terms-url"
-              type="url"
-              value={form.terms.url}
-              onChange={(e) =>
-                setForm((p) => ({
-                  ...p,
-                  terms: { ...p.terms, url: e.target.value },
-                }))
-              }
-              placeholder="https://example.com/terms"
-              className={monoInputClassName}
-            />
+              <div className="mt-3 flex flex-1 flex-col items-center justify-center rounded-xl border border-[#1f1f27] bg-gradient-to-b from-[#131318] to-[#09090b] px-4 py-6 text-center">
+                <SplashLogoPreview
+                  src={brandingForm.splashLogoUrl}
+                  alt="Splash preview mark"
+                  className="h-14 w-14"
+                />
+                <div className="mt-3 text-base font-semibold tracking-tight text-white">
+                  {brandingForm.appName.trim() || DEFAULT_APP_SETTINGS.appName}
+                </div>
+                {brandingForm.splashTagline.trim() && (
+                  <div className="mt-1 text-[11px] text-zinc-400">
+                    {brandingForm.splashTagline.trim()}
+                  </div>
+                )}
+                <div className="mt-5 rounded-lg border border-[#25252e] bg-[#121217] px-3 py-1.5 text-[11px] font-medium text-zinc-300">
+                  {brandingForm.madeByText.trim() ||
+                    DEFAULT_APP_SETTINGS.madeByText}
+                </div>
+              </div>
+            </div>
+
+            {/* Settings Made by row preview */}
+            <div className="rounded-xl border border-[#24242d] bg-[#0b0b0e] p-4">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span className="font-medium">
+                  Settings &ldquo;Made by&rdquo; Card Preview
+                </span>
+                <span className="font-mono text-[10px] text-zinc-500">
+                  app + studio
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenStudio}
+                className="mt-3 flex w-full items-center gap-3 rounded-xl border border-[#25252d] bg-[#121216] px-3.5 py-2.5 text-left transition-colors hover:border-[#383844]"
+              >
+                <MediaThumb
+                  src={brandingForm.creatorLogoUrl}
+                  alt="Creator icon preview"
+                  type="image"
+                  className="h-9 w-9"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-semibold text-white">
+                    {brandingForm.madeByText.trim() ||
+                      DEFAULT_APP_SETTINGS.madeByText}
+                  </div>
+                  <div className="truncate text-[10px] text-zinc-500">
+                    Tap opens Studio / Creator Info page
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -427,7 +661,7 @@ export function SettingsView({
             className="orange-gradient orange-gradient-hover inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium text-white shadow-sm shadow-[#ff4d00]/20 disabled:opacity-60"
           >
             <Save className="h-3.5 w-3.5" />
-            <span>{saving ? 'Saving...' : 'Save Settings'}</span>
+            <span>{saving ? 'Saving...' : 'Save Branding & Splash'}</span>
           </button>
         </div>
       </form>
@@ -644,6 +878,22 @@ export function SettingsView({
               </p>
             </div>
           </div>
+        </div>
+
+        <div className="rounded-xl border border-[#1f1f27] bg-[#0c0c10] p-4">
+          <FieldLabel htmlFor="terms-url" hint="optional · syncs terms.url & termsUrl">
+            Terms URL
+          </FieldLabel>
+          <input
+            id="terms-url"
+            type="url"
+            value={policyForm.termsUrl ?? ''}
+            onChange={(e) =>
+              setPolicyForm((p) => ({ ...p, termsUrl: e.target.value }))
+            }
+            placeholder="https://example.com/terms"
+            className={monoInputClassName}
+          />
         </div>
 
         <div className="flex justify-end border-t border-[#1e1e24] pt-4">

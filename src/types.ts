@@ -2,6 +2,7 @@ export type NavSection =
   | 'dashboard'
   | 'video-posts'
   | 'image-posts'
+  | 'featured-posts'
   | 'categories'
   | 'ads'
   | 'pagination'
@@ -101,6 +102,7 @@ export interface PostItem {
 
   // Visibility & dates
   isFeatured: boolean;
+  featuredOrder?: number;
   isTrending: boolean;
   isActive: boolean;
   sortOrder: number;
@@ -221,6 +223,7 @@ export interface AppSettings {
 
   logoUrl: string;
   splashLogoUrl: string;
+  splashTagline: string;
   splashPrefix: string;
   splashStudioName: string;
   madeByText: string;

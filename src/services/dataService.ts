@@ -7,6 +7,8 @@ import {
   getDoc,
   setDoc,
   deleteDoc,
+  deleteField,
+  writeBatch,
   serverTimestamp,
   onSnapshot,
   type Firestore,
@@ -327,6 +329,12 @@ function normalizePost(raw: Partial<PostItem>, index = 0): PostItem {
     completionTitle: raw.completionTitle ?? '',
     completionMessage: raw.completionMessage ?? '',
     isFeatured: Boolean(raw.isFeatured),
+    ...(raw.featuredOrder !== undefined &&
+    raw.featuredOrder !== null &&
+    String(raw.featuredOrder) !== '' &&
+    Number.isFinite(Number(raw.featuredOrder))
+      ? { featuredOrder: Number(raw.featuredOrder) }
+      : {}),
     isTrending: Boolean(raw.isTrending),
     isActive: raw.isActive !== undefined ? Boolean(raw.isActive) : true,
     sortOrder: Number(raw.sortOrder ?? index + 1),
@@ -482,6 +490,18 @@ function normalizeAppSettings(
   return {
     ...DEFAULT_APP_SETTINGS,
     ...r,
+    appName:
+      r.appName !== undefined
+        ? String(r.appName)
+        : DEFAULT_APP_SETTINGS.appName,
+    splashLogoUrl:
+      r.splashLogoUrl !== undefined
+        ? String(r.splashLogoUrl)
+        : DEFAULT_APP_SETTINGS.splashLogoUrl,
+    splashTagline:
+      r.splashTagline !== undefined
+        ? String(r.splashTagline)
+        : DEFAULT_APP_SETTINGS.splashTagline,
     madeByText: r.madeByText ?? DEFAULT_APP_SETTINGS.madeByText,
     rateAppUrl:
       r.rateAppUrl !== undefined
@@ -1024,6 +1044,9 @@ export async function savePostRecord(
     referenceThumbnailUrl: post.referenceThumbnailUrl || refThumb,
     adminPanelSource: post.adminPanelSource || 'anyprompt_admin_panel_v2',
   };
+  if (enriched.featuredOrder === undefined) {
+    delete enriched.featuredOrder;
+  }
   if (useFirestore && firestoreInstance) {
     await setDoc(doc(firestoreInstance, 'posts', enriched.id), enriched, {
       merge: true,
@@ -1036,6 +1059,76 @@ export async function savePostRecord(
   const sorted = [...next].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   if (!useFirestore) writeJson(STORAGE_KEYS.posts, sorted);
   return sorted;
+}
+
+export interface FeaturedPostUpdate {
+  id: string;
+  isFeatured: boolean;
+  featuredOrder?: number;
+}
+
+export async function saveFeaturedPostsBatch(
+  updates: FeaturedPostUpdate[],
+  allPosts: PostItem[],
+  useFirestore: boolean
+): Promise<PostItem[]> {
+  if (updates.length === 0) return allPosts;
+  const nowIso = new Date().toISOString();
+
+  if (useFirestore) {
+    if (!firestoreInstance) {
+      throw new Error('Firestore is not connected. Please reconnect and try again.');
+    }
+    const CHUNK_SIZE = 450;
+    for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
+      const chunk = updates.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(firestoreInstance);
+      for (const item of chunk) {
+        const hasValidOrder =
+          item.isFeatured &&
+          item.featuredOrder !== undefined &&
+          Number.isFinite(item.featuredOrder);
+        batch.set(
+          doc(firestoreInstance, 'posts', item.id),
+          {
+            isFeatured: item.isFeatured,
+            featuredOrder: hasValidOrder ? item.featuredOrder : deleteField(),
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+      }
+      await batch.commit();
+    }
+  }
+
+  const updateMap = new Map<string, FeaturedPostUpdate>();
+  updates.forEach((u) => updateMap.set(u.id, u));
+
+  const next = allPosts.map((post) => {
+    const upd = updateMap.get(post.id);
+    if (!upd) return post;
+    const updatedPost: PostItem = {
+      ...post,
+      isFeatured: upd.isFeatured,
+      updatedAt: nowIso,
+    };
+    if (
+      upd.isFeatured &&
+      upd.featuredOrder !== undefined &&
+      Number.isFinite(upd.featuredOrder)
+    ) {
+      updatedPost.featuredOrder = upd.featuredOrder;
+    } else {
+      delete updatedPost.featuredOrder;
+    }
+    return updatedPost;
+  });
+
+  if (!useFirestore) {
+    writeJson(STORAGE_KEYS.posts, next);
+  }
+  return next;
 }
 
 export async function deletePostRecord(
@@ -1181,6 +1274,65 @@ export async function saveAppSettingsRecord(
   return clean;
 }
 
+export interface BrandingAndAttributionInput {
+  appName: string;
+  splashLogoUrl: string;
+  splashTagline: string;
+  madeByText: string;
+  creatorLogoUrl: string;
+}
+
+export async function saveBrandingAndAttributionRecord(
+  input: BrandingAndAttributionInput,
+  currentSettings: AppSettings,
+  currentStudio: StudioInfoSettings,
+  useFirestore: boolean
+): Promise<{ appSettings: AppSettings; studio: StudioInfoSettings }> {
+  const appPayload = {
+    appName: input.appName.trim() || DEFAULT_APP_SETTINGS.appName,
+    splashLogoUrl: input.splashLogoUrl.trim(),
+    splashTagline: input.splashTagline.trim(),
+    madeByText: input.madeByText.trim() || DEFAULT_APP_SETTINGS.madeByText,
+  };
+  const studioPayload = {
+    logoUrl: input.creatorLogoUrl.trim(),
+  };
+
+  if (useFirestore && firestoreInstance) {
+    await Promise.all([
+      setDoc(doc(firestoreInstance, 'settings', 'app'), appPayload, {
+        merge: true,
+      }),
+      setDoc(doc(firestoreInstance, 'settings', 'studio'), studioPayload, {
+        merge: true,
+      }),
+    ]);
+  } else {
+    writeJson(
+      STORAGE_KEYS.appSettings,
+      buildAppSettingsPayload({
+        ...currentSettings,
+        ...appPayload,
+      })
+    );
+    writeJson(STORAGE_KEYS.studio, {
+      ...currentStudio,
+      ...studioPayload,
+    });
+  }
+
+  return {
+    appSettings: normalizeAppSettings({
+      ...currentSettings,
+      ...appPayload,
+    }),
+    studio: normalizeStudioSettings({
+      ...currentStudio,
+      ...studioPayload,
+    }),
+  };
+}
+
 export interface AppLinksAndPolicyInput {
   privacyPolicy: {
     title: string;
@@ -1189,6 +1341,7 @@ export interface AppLinksAndPolicyInput {
     lastUpdated: string;
     isActive: boolean;
   };
+  termsUrl?: string;
   rateAppUrl: string;
   shareAppText: string;
   shareAppUrl: string;
@@ -1200,6 +1353,10 @@ export async function saveAppLinksAndPolicyRecord(
   useFirestore: boolean
 ): Promise<AppSettings> {
   const privacyPolicyUrl = input.privacyPolicy.url.trim();
+  const termsUrl =
+    input.termsUrl !== undefined
+      ? input.termsUrl.trim()
+      : currentSettings.terms.url;
   const payload = {
     privacyPolicyUrl,
     privacyPolicy: {
@@ -1210,6 +1367,11 @@ export async function saveAppLinksAndPolicyRecord(
       url: privacyPolicyUrl,
       lastUpdated: input.privacyPolicy.lastUpdated.trim(),
       isActive: Boolean(input.privacyPolicy.isActive),
+    },
+    termsUrl,
+    terms: {
+      ...currentSettings.terms,
+      url: termsUrl,
     },
     rateAppUrl: input.rateAppUrl.trim(),
     shareAppText: input.shareAppText.trim(),
@@ -1224,6 +1386,7 @@ export async function saveAppLinksAndPolicyRecord(
     const merged = buildAppSettingsPayload({
       ...currentSettings,
       privacyPolicy: payload.privacyPolicy,
+      terms: payload.terms,
       rateAppUrl: payload.rateAppUrl,
       shareAppText: payload.shareAppText,
       shareAppUrl: payload.shareAppUrl,
@@ -1283,16 +1446,44 @@ export async function saveAppUpdateSettingsRecord(
   return payload;
 }
 
+export function subscribeToStudioInfo(
+  onUpdate: (studio: StudioInfoSettings) => void,
+  onError?: (error: Error) => void
+): () => void {
+  if (!firestoreInstance) {
+    return () => {};
+  }
+  return onSnapshot(
+    doc(firestoreInstance, 'settings', 'studio'),
+    (snap) => {
+      if (snap.exists()) {
+        onUpdate(
+          normalizeStudioSettings(snap.data() as Partial<StudioInfoSettings>)
+        );
+      }
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
 export async function saveStudioInfoRecord(
   studio: StudioInfoSettings,
   useFirestore: boolean
 ): Promise<StudioInfoSettings> {
+  const payload: StudioInfoSettings = {
+    ...studio,
+    logoUrl: studio.logoUrl.trim(),
+  };
   if (useFirestore && firestoreInstance) {
-    await setDoc(doc(firestoreInstance, 'settings', 'studio'), studio);
+    await setDoc(doc(firestoreInstance, 'settings', 'studio'), payload, {
+      merge: true,
+    });
   } else {
-    writeJson(STORAGE_KEYS.studio, studio);
+    writeJson(STORAGE_KEYS.studio, payload);
   }
-  return studio;
+  return payload;
 }
 
 export function subscribeToDriveStorageSettings(

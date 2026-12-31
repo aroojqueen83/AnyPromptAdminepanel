@@ -107,6 +107,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
 
   logoUrl: '',
   splashLogoUrl: '',
+  splashTagline: 'Curated AI Video & Image Prompts',
   splashPrefix: 'By',
   splashStudioName: 'AnyPrompt Studio',
   madeByText: 'Made by Arslan Aziz',

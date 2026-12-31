@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   BadgeCheck,
+  ChevronRight,
   Plus,
   RotateCcw,
   Save,
@@ -24,9 +25,11 @@ import {
 
 export function StudioInfoView({
   studio,
+  madeByText = 'Made by Arslan Aziz',
   onSave,
 }: {
   studio: StudioInfoSettings;
+  madeByText?: string;
   onSave: (next: StudioInfoSettings) => Promise<void>;
 }) {
   const [form, setForm] = useState<StudioInfoSettings>(studio);
@@ -105,11 +108,12 @@ export function StudioInfoView({
             Studio Info
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Configure the Studio & About screen stored in{' '}
+            Configure the Studio &amp; Creator page stored in{' '}
             <span className="font-mono text-xs text-zinc-300">
               settings/studio
-            </span>
-            .
+            </span>{' '}
+            (merge). <span className="font-mono text-xs text-zinc-300">logoUrl</span>{' '}
+            also updates the Settings &ldquo;Made by&rdquo; card automatically.
           </p>
         </div>
 
@@ -216,26 +220,46 @@ export function StudioInfoView({
             </div>
           </div>
 
-          <div className="mt-5 flex items-center gap-3 rounded-lg border border-[#23232b] bg-[#0e0e12] px-4 py-3">
-            <MediaThumb
-              src={form.logoUrl}
-              alt={form.studioName || 'Studio'}
-              type="image"
-              className="h-11 w-11"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 text-sm font-semibold text-white">
-                <span className="truncate">
-                  {form.studioName || 'Studio Name'}
-                </span>
-                {form.isVerified && (
-                  <BadgeCheck className="h-4 w-4 shrink-0 text-[#ff9a24]" />
-                )}
+          <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="flex items-center gap-3 rounded-lg border border-[#23232b] bg-[#0e0e12] px-4 py-3">
+              <MediaThumb
+                src={form.logoUrl}
+                alt={form.studioName || 'Studio'}
+                type="image"
+                className="h-11 w-11"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-white">
+                  <span className="truncate">
+                    {form.studioName || 'Studio Name'}
+                  </span>
+                  {form.isVerified && (
+                    <BadgeCheck className="h-4 w-4 shrink-0 text-[#ff9a24]" />
+                  )}
+                </div>
+                <div className="truncate text-xs text-zinc-400">
+                  {form.studioSubtitle || 'Studio subtitle'}
+                  {form.badgeText ? ` · ${form.badgeText}` : ''}
+                </div>
               </div>
-              <div className="truncate text-xs text-zinc-400">
-                {form.studioSubtitle || 'Studio subtitle'}
-                {form.badgeText ? ` · ${form.badgeText}` : ''}
+            </div>
+
+            <div className="flex items-center gap-3 rounded-lg border border-[#23232b] bg-[#0e0e12] px-4 py-3">
+              <MediaThumb
+                src={form.logoUrl}
+                alt="Settings Made by icon preview"
+                type="image"
+                className="h-10 w-10"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-medium uppercase tracking-wide text-zinc-500">
+                  Settings &ldquo;Made by&rdquo; Card
+                </div>
+                <div className="truncate text-xs font-semibold text-white">
+                  {madeByText || 'Made by Arslan Aziz'}
+                </div>
               </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
             </div>
           </div>
         </section>
